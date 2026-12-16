@@ -1,0 +1,25 @@
+# Release verification / 验证记录
+
+- **Engine unit tests (9):** exact cents, same totals vs duplicates/missing events, multiple partial refunds, currency/date mismatch, footer counts and amounts, official ALL shape, UTF-8/GB18030, native XLSX with text identifiers and real date cells, reject formulas, numeric identifiers and unsafe archive structures.
+- **Backend integration (4):** validate role gates and Origin, complete exception-to-review flow, concurrent idempotent ingestion, persist across restart, verified SQLite backup and safe CSV export.
+- **Browser end-to-end (1):** real Chromium against two-worker Gunicorn. Operator loads ERP CSV + WeChat XLSX, reviewer cannot approve unresolved work, operator records reason, reviewer approves preserving the difference, downloads evidence, restarts service, reopens on mobile, downloads CSV. Watching requests establishes no third-party app requests during the test.
+- **Official compatibility:** [WeChat's public ALL workbook](https://pay.wechatpay.cn/doc/v3/merchant/4013071246) parsed 45 details and checked the footer. All 45 matched an ERP fixture reconstructed in memory from that same sample; this tests the format, **not independent data accuracy**. The WeChat example file and its identifiers are not distributed here.
+- **Synthetic volume:** 30,000 records per side, 6,060,583 and 1,290,052 bytes, 30,000 matched. One cloud engine run took 0.69 seconds; excludes HTTP, database, review, and competing production load. This is not a throughput or SLO promise.
+
+```bash
+cd desk
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -W error::ResourceWarning -m unittest -v test_engine test_backend
+cd ..
+npm ci
+npx playwright install chromium
+PYTHON_BIN="$PWD/desk/.venv/bin/python" node --test tests/desk.e2e.mjs
+```
+
+No live merchant production process, bank reconciliation, external penetration test, or third-party financial audit was performed.
+
+Three consecutive final local rounds passed (9 engine + 4 backend + 1
+browser journey per round). The existing browser-only app also passed its
+11 regression tests. Browser screenshots were captured from the running Desk
+server during the final round, with fictional inputs.

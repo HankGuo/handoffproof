@@ -7,3 +7,10 @@ playwright-report/
 .env
 .env.*
 *.log
+__pycache__/
+*.py[cod]
+.venv/
+*.sqlite*
+desk/data/
+
+desk/.venv/

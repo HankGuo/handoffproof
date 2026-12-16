@@ -1,5 +1,7 @@
 # HandoffProof
 
+**New: [HandoffProof Desk · 微信支付交易稽核台](desk/README.md).** Self-hosted order-to-statement reconciliation with a durable exception queue and a separate review role. The browser-local single-file checker below remains a separate, dependency-free tool.
+
 **Check the file, not the confidence of the AI that made it.**
 一个在浏览器本地运行的 CSV 交付验收单。先约好怎么验，再收文件；总额对上，也要看看是不是漏了、重了。
 

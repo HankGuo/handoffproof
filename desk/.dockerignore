@@ -1,0 +1,10 @@
+.env
+.env.*
+__pycache__
+*.pyc
+*.sqlite*
+*.zip
+data
+test_*
+fixtures
+static/*.map
