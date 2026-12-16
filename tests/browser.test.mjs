@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {spawn} from "node:child_process";
+import {readFile,mkdir} from "node:fs/promises";
+import {createRequire} from "node:module";
+import {once} from "node:events";
+import {corrected,spec} from "../demo.mjs";
+const require = createRequire(import.meta.url);
+const entry=process.env.PLAYWRIGHT_MODULE;
+const {chromium}=entry?require(entry):require("playwright");
+test("browser: local demo, repair, compare, human decision, download and receipt import",{timeout:40000},async()=>{
+  const server=spawn("python3",["-u","-m","http.server","0","--bind","127.0.0.1"],{stdio:["ignore","pipe","pipe"]});
+  let browser; const sockets=[];
+  try{
+    const [out]=await once(server.stdout,"data");
+    const origin="http://127.0.0.1:"+String(out).match(/port (\d+)/)[1];
+    browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:["--no-sandbox"]});
+    const page=await browser.newPage({viewport:{width:1360,height:1120}}); let errs=[];
+    page.on("pageerror",e=>errs.push(e.message));page.on("request",r=>{if(!r.url().startsWith(origin))sockets.push(r.url())});
+    await page.goto(origin);await page.locator("#bad").click();await page.locator("#run").click();
+    await page.getByText("NEEDS REVIEW",{exact:true}).waitFor();
+    if (process.env.SCREENSHOTS) { await mkdir("docs/screenshots",{recursive:true}); await page.screenshot({path:"docs/screenshots/desktop-review.png",fullPage:true}); }
+    await page.locator("#decision").selectOption("accepted");await page.locator("#export").click();await page.getByRole("alert").getByText(/requires all checks/).waitFor();
+    await page.locator("#use").click();await page.locator("#good").click();await page.locator("#run").click();await page.getByText("PASSED",{exact:true}).waitFor();
+    assert.match(await page.locator("#checks").innerText(),/resolved/);
+    if(process.env.SCREENSHOTS)await page.screenshot({path:"docs/screenshots/desktop-resolved.png",fullPage:true});
+    await page.locator("#reviewer").fill("QA Reviewer");await page.locator("#decision").selectOption("accepted");
+    const [download]=await Promise.all([page.waitForEvent("download"),page.locator("#export").click()]);
+    const receipt=JSON.parse(await readFile(await download.path(),"utf8"));
+    assert.deepEqual(receipt.review,{label:"QA Reviewer",decision:"accepted"});
+    assert.ok(!JSON.stringify(receipt).includes("RF-103"));assert.match(receipt.fileSha256,/^[a-f0-9]{64}$/);
+    await page.locator("#prior").setInputFiles({name:"previous.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(receipt))});
+    await page.locator("#compareInfo").getByText(/Receipt reproduced/).waitFor();
+    await page.locator("#importSpec").click();await page.locator("#run").click();await page.locator("#compareInfo").getByText(/Receipt reproduced/).waitFor();
+    const forged=structuredClone(receipt);forged.checks[0].observed.missing=["made-up"];
+    await page.locator("#prior").setInputFiles({name:"altered.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(forged))});
+    await page.locator("#compareInfo").getByText(/Receipt mismatch/).waitFor();
+    await page.locator("#file").setInputFiles({name:"corrected.csv",mimeType:"text/csv",buffer:Buffer.from(corrected)});
+    await page.locator("#filename").getByText("corrected.csv",{exact:true}).waitFor();await page.locator("#run").click();await page.getByText("PASSED",{exact:true}).waitFor();
+    assert.equal((await page.locator("#digest").innerText()).split(" ")[1],receipt.fileSha256);
+    const withMarkup=structuredClone(spec);withMarkup.checks[0].id="<img src=x onerror=alert(1)>";
+    await page.locator("#spec").fill(JSON.stringify(withMarkup));await page.locator("#run").click();await page.getByText("PASSED",{exact:true}).waitFor();assert.equal(await page.locator("#checks img").count(),0);
+    await page.locator("#compareInfo").getByText(/not comparable/).waitFor();
+    assert.deepEqual(errs,[]);assert.deepEqual(sockets,[]);
+    const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,deviceScaleFactor:1,hasTouch:true});
+    await mobile.goto(origin);await mobile.locator("#lang").click();await mobile.getByText("别只交付承诺。", {exact:false}).first().waitFor();
+    await mobile.locator("#bad").click();await mobile.locator("#run").click();await mobile.getByText("未通过",{exact:true}).waitFor();
+    assert.ok(await mobile.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+    if(process.env.SCREENSHOTS)await mobile.screenshot({path:"docs/screenshots/mobile-zh.png",fullPage:true});
+  }finally{await browser?.close();server.kill()}
+});

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="465" viewBox="0 0 1040 465" role="img" aria-labelledby="title desc">
+<title id="title">HandoffProof delivery and replay</title><desc id="desc">Sender and recipient use the same rule contract. A deterministic local runner verifies the input and exports a portable JSON receipt. Recipient can replay independently.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1 L9 5 0 9Z" fill="#4b6a5b"/></marker></defs>
+<rect width="1040" height="465" fill="#f5f3e9" rx="20"/>
+<g font-family="system-ui,sans-serif" fill="#17342a">
+<text x="46" y="56" font-size="30" font-weight="700">Reproducible handoff, not a green screenshot</text>
+<text x="46" y="89" font-size="17">HandoffProof / verify once, replay anywhere with the same file and rules</text>
+<rect x="45" y="130" width="230" height="106" rx="10" fill="#fffdf5" stroke="#9db2a4"/><text x="65" y="160" font-size="15" font-weight="700">01  AGREE</text><text x="65" y="190" font-size="21">Rules + CSV</text><text x="65" y="215" font-size="15">Keep the agreed rule file.</text>
+<rect x="320" y="130" width="288" height="106" rx="10" fill="#dff6a4" stroke="#9db2a4"/><text x="340" y="160" font-size="15" font-weight="700">02  VERIFY LOCALLY</text><text x="340" y="190" font-size="21">Checks + SHA-256</text><text x="340" y="215" font-size="15">No accounts, model, or API calls.</text>
+<rect x="653" y="130" width="340" height="106" rx="10" fill="#fffdf5" stroke="#9db2a4"/><text x="674" y="160" font-size="15" font-weight="700">03  EXPORT</text><text x="674" y="190" font-size="21">JSON receipt + review label</text><text x="674" y="215" font-size="15">No raw CSV rows in the receipt.</text>
+<rect x="320" y="292" width="673" height="108" rx="10" fill="#fffdf5" stroke="#9db2a4"/><text x="340" y="324" font-size="15" font-weight="700">04  RECIPIENT REPLAY</text><text x="340" y="355" font-size="21">Verify the same bytes and rules against the receipt.</text><text x="340" y="380" font-size="15">A match is reproducibility, not proof of data origin or signer identity.</text>
+</g>
+<g fill="none" stroke="#4b6a5b" stroke-width="2" marker-end="url(#arrow)"><path d="M275 181H312"/><path d="M608 181H645"/><path d="M824 236V281"/><path d="M153 236V345H312"/></g>
+</svg>
