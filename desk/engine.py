@@ -14,12 +14,13 @@ except ImportError:
 
 ALL_HEADER = "交易时间,公众账号ID,商户号,特约商户号,设备号,微信订单号,商户订单号,用户标识,交易类型,交易状态,付款银行,货币种类,应结订单金额,代金券金额,微信退款单号,商户退款单号,退款金额,充值券退款金额,退款类型,退款状态,商品名称,商户数据包,手续费,费率,订单金额,申请退款金额,费率备注".split(",")
 FOOTER = "总交易单数,应结订单总金额,退款总金额,充值券退款总金额,手续费总金额,订单总金额,申请退款总金额".split(",")
-LEDGER = "event_date,kind,order_id,refund_id,amount,currency".split(",")
+LEDGER = "event_date,kind,order_id,refund_id,amount,currency,merchant_id".split(",")
 TOTAL_FIELDS = (12, 16, 17, 22, 24, 25)
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ROWS = 100_000
 MONEY = re.compile(r"-?[0-9]{1,13}(?:\.[0-9]{1,2})?\Z")
 IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.|*-]{0,63}\Z")
+MERCHANT_ID = re.compile(r"[0-9]{8,10}\Z")
 ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 TS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\Z")
 CODES = ("duplicate_left", "duplicate_right", "missing_left", "missing_right", "amount_mismatch")
@@ -82,14 +83,20 @@ def _ledger(data, period):
     source = "ERP"
     stream = iter(_rows(data, source))
     if next(stream, (0, None))[1] != LEDGER:
-        raise _error(source, 1, "expected canonical six-column ledger header")
+        raise _error(source, 1, "expected canonical seven-column ledger header with merchant_id")
     rows = defaultdict(list)
     count = 0
+    merchant = None
     for line, cells in stream:
         count += 1
         if count > MAX_ROWS or len(cells) != len(LEDGER):
             raise _error(source, line, "invalid row width or row limit exceeded")
-        day, kind, order, refund, amount, currency = cells
+        day, kind, order, refund, amount, currency, row_merchant = cells
+        if not MERCHANT_ID.fullmatch(row_merchant):
+            raise _error(source, line, "merchant_id must be 8–10 ASCII digits")
+        if merchant is not None and row_merchant != merchant:
+            raise _error(source, line, "expected only one ERP merchant_id")
+        merchant = row_merchant
         if day != period or currency != "CNY":
             raise _error(source, line, "event date or currency outside run scope")
         if not IDENTIFIER.fullmatch(order):
@@ -97,7 +104,9 @@ def _ledger(data, period):
         if kind not in ("payment", "refund") or (kind == "payment" and refund) or (kind == "refund" and (not IDENTIFIER.fullmatch(refund) or refund == "0")):
             raise _error(source, line, "invalid event kind or refund ID")
         rows[kind, order, refund].append((line, _cents(amount, source, line)))
-    return rows, count
+    if merchant is None:
+        raise InputError("ERP: no detail rows; cannot verify merchant_id")
+    return rows, count, merchant
 
 
 def _wechat(data, period):
@@ -124,7 +133,7 @@ def _wechat(data, period):
                 raise ValueError
         except ValueError as exc:
             raise _error(source, line, "bill time outside the requested UTC+8 day") from exc
-        if not re.fullmatch(r"[0-9]{8,10}", current_merchant) or submerchant != "0" or (merchant is not None and current_merchant != merchant):
+        if not MERCHANT_ID.fullmatch(current_merchant) or submerchant != "0" or (merchant is not None and current_merchant != merchant):
             raise _error(source, line, "expected one ordinary merchant, no submerchant")
         merchant = current_merchant
         if a[11] != "CNY":
@@ -155,7 +164,9 @@ def _wechat(data, period):
         raise _error(source, line, "footer amount totals do not match detail rows")
     if next(stream, None) is not None:
         raise _error(source, line + 1, "unexpected data after footer")
-    return rows, count
+    if merchant is None:
+        raise InputError("WeChat: no detail rows; cannot verify merchant ID")
+    return rows, count, merchant
 
 
 def _sha(data):
@@ -163,7 +174,7 @@ def _sha(data):
 
 
 def reconcile(left: bytes, right: bytes, *, period: str, tolerance_cents: int = 0) -> dict:
-    """Left: official ALL bill. Right: matching six-column ERP ledger.
+    """Left: official ALL bill. Right: matching seven-column ERP ledger.
 
     Matching keys use event kind, merchant order and merchant refund number.
     A duplicate side takes precedence; it is never resolved by picking a row.
@@ -177,8 +188,10 @@ def reconcile(left: bytes, right: bytes, *, period: str, tolerance_cents: int = 
         raise InputError("period must be a valid ISO YYYY-MM-DD date (UTC+8)") from exc
     if type(tolerance_cents) is not int or not 0 <= tolerance_cents <= 100_000_000:
         raise InputError("tolerance_cents must be an integer from 0 to 100000000")
-    a, count_a = _wechat(left, period)
-    b, count_b = _ledger(right, period)
+    a, count_a, merchant_a = _wechat(left, period)
+    b, count_b, merchant_b = _ledger(right, period)
+    if merchant_a != merchant_b:
+        raise InputError("ERP merchant_id does not match the WeChat bill merchant ID")
     issue_counts = dict.fromkeys(CODES, 0)
     issues = []
     matched = 0
@@ -204,6 +217,7 @@ def reconcile(left: bytes, right: bytes, *, period: str, tolerance_cents: int = 
                            "refund_id": refund_id, "left_cents": v, "right_cents": w,
                            "left_lines": [line for line, _ in x], "right_lines": [line for line, _ in y]})
     return {"summary": {"period": period, "tolerance_cents": tolerance_cents,
+                        "merchant_identity": "source_ids_match",
                         "left_rows": count_a, "right_rows": count_b, "matched": matched,
                         "issue_count": len(issues), "clean": not issues, "counts": issue_counts},
             "issues": issues, "inputs": {"left": {"sha256": _sha(left), "rows": count_a},

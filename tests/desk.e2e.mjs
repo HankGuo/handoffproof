@@ -67,10 +67,19 @@ test("Desk: actual browser import, cross-role review, verified exports, persiste
     await login(operator,"operator");
     await operator.locator("#import [name=label]").fill("12 月 16 日门店日结");
     await operator.locator("#import [name=period]").fill("2026-12-16");
-    await operator.locator("#import [name=ledger]").setInputFiles(join(wd,"fixtures/merchant-discrepant.csv"));
+    const ledgerPath = join(wd,"fixtures/merchant-discrepant.csv");
+    const ledgerCsv = await readFile(ledgerPath, "utf8");
+    await operator.locator("#import [name=ledger]").setInputFiles({
+      name:"wrong-merchant.csv", mimeType:"text/csv", buffer:Buffer.from(ledgerCsv.replaceAll("12345678","87654321"))
+    });
     await operator.locator("#import [name=statement]").setInputFiles(join(wd,"fixtures/wechat-all.xlsx"));
     await operator.getByRole("button",{name:"开始稽核"}).click();
+    await operator.locator("#status.error").filter({hasText:"merchant_id does not match"}).waitFor();
+    assert.equal((await (await operator.request.get(address+"/api/runs")).json()).total,0);
+    await operator.locator("#import [name=ledger]").setInputFiles(ledgerPath);
+    await operator.getByRole("button",{name:"开始稽核"}).click();
     await operator.getByRole("heading",{name:/金额不一致.*ORDER-200/}).waitFor();
+    await operator.getByText("商户号校验：两份源文件中的商户号一致。").waitFor();
     await screenshot(operator,"01-operator-queue.png");
     await login(reviewer,"reviewer");
     await reviewer.locator("#runs button").filter({hasText:"12 月 16 日门店日结"}).click();
@@ -92,6 +101,8 @@ test("Desk: actual browser import, cross-role review, verified exports, persiste
     const evidence = JSON.parse(await readFile(await download.path(),"utf8"));
     assert.ok(JSON.stringify(evidence).includes("ORDER-200"));
     assert.ok(!JSON.stringify(evidence).includes("FAKE-PAYER"));
+    assert.ok(!JSON.stringify(evidence).includes("12345678"));
+    assert.equal(evidence.run.summary.merchant_identity,"source_ids_match");
     assert.ok(!JSON.stringify(evidence).includes(creds.reviewer));
     await screenshot(reviewer,"02-reviewer-mobile.png");
     await stop(); await start();

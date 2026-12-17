@@ -23,3 +23,7 @@ Three consecutive final local rounds passed (9 engine + 4 backend + 1
 browser journey per round). The existing browser-only app also passed its
 11 regression tests. Browser screenshots were captured from the running Desk
 server during the final round, with fictional inputs.
+
+## 双源商户号验证
+
+后续回归使用合成账单：两边一致正常处理，缺字段、空明细、混商户、商户号不符或 ERP XLSX 使用数值单元格均拒绝。浏览器先验证错商户且没有新增历史，然后更换正确账样，从同一入口完成审核、导出和重启复查。历史记录单独检查可读、拒绝新审批、有未校验标记。未验证真实 ERP 出口、上游数据真实性、正式商户身份或银行到账。

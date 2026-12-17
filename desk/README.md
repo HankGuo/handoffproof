@@ -26,10 +26,14 @@ curl -fsS http://localhost:8080/healthz
 商户流水可用 UTF-8 CSV 或相同表头的单工作表 XLSX。下面是两条虚构样例：
 
 ```csv
-event_date,kind,order_id,refund_id,amount,currency
-2026-12-16,payment,ORDER-100,,100.00,CNY
-2026-12-16,refund,ORDER-100,REFUND-1,30.00,CNY
+event_date,kind,order_id,refund_id,amount,currency,merchant_id
+2026-12-16,payment,ORDER-100,,100.00,CNY,12345678
+2026-12-16,refund,ORDER-100,REFUND-1,30.00,CNY,12345678
 ```
+
+**商户身份先核对。** 每条 ERP 明细的 **merchant_id** 必须是来自 ERP 源系统的微信支付商户号（8–10 位 ASCII 数字；XLSX 按文本单元格导出）。系统与微信账单「商户号」逐文件核对。任何一边无明细、字段缺失、商户号混用或两边不一致，直接拒绝且不生成批次。不要从微信账单复制商户号补列，也不要用门店名称、表单备注或人工指定的预期值代替 ERP 出处；ERP 无法导出该字段时，应先修正导出映射。系统核对两份文件字段一致性，不能验证文件真实性或商户所有权，不保留商户号。
+
+**从旧版本升级。** 六列表头需重新从 ERP 导出为七列。历史批次仍可查看和导出，会标记「未校验两边商户号」；未批准的旧批次不能继续处置或批准，须用新版双源文件重跑。数据库无需迁移。新生成的 JSON 导出格式为 **handoffproof-desk/v2**（旧版导出文件不改写）；CSV 在原列末尾追加 **merchant_identity**。取值 **source_ids_match** 或 **not_verified_legacy**。
 
 按**名义金额**核对：成功支付对应微信交易账单的「订单金额」；退款对应「申请退款金额」，不拿手续费、实际现金到账或应结金额混比。多次部分退款独立匹配。取不到期望的字段、金额异常或业务状态不受支持，应该停止导入，而不是黑箱抹平。
 

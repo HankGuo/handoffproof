@@ -42,8 +42,8 @@ def bill(rows, encoding="utf-8", footer_override=None):
     return csv_bytes([ALL_HEADER, *map(quote, rows), FOOTER, quote(footer)], encoding)
 
 
-def ledger(rows, encoding="utf-8"):
-    return csv_bytes([LEDGER, *[(DAY, kind, order, refund_id, amount, "CNY") for kind, order, refund_id, amount in rows]], encoding)
+def ledger(rows, encoding="utf-8", *, merchant="12345678"):
+    return csv_bytes([LEDGER, *[(DAY, kind, order, refund_id, amount, "CNY", merchant) for kind, order, refund_id, amount in rows]], encoding)
 
 
 class Reconciler(unittest.TestCase):
@@ -55,6 +55,7 @@ class Reconciler(unittest.TestCase):
         self.assertEqual(out["summary"]["matched"], 3)
         self.assertNotIn("FAKE-PAYER", str(out))
         self.assertNotIn("12345678", str(out))
+        self.assertEqual(out["summary"]["merchant_identity"], "source_ids_match")
         self.assertEqual(out, reconcile(lhs,rhs,period=DAY))
 
     def test_amount_issue_and_tolerance(self):
@@ -83,6 +84,25 @@ class Reconciler(unittest.TestCase):
         with self.assertRaisesRegex(InputError,"one ordinary merchant"):
             reconcile(bill([pay("ORD-A"),a]),ledger([]),period=DAY)
 
+    def test_requires_independent_match_between_nonempty_sources(self):
+        rows = [("payment", "ORD", "", "100")]
+        lhs, rhs = bill([pay("ORD")]), ledger(rows)
+        for malformed, message in [
+            (csv_bytes([LEDGER[:-1], [DAY, "payment", "ORD", "", "100", "CNY"]]), "seven-column"),
+            (ledger(rows, merchant=""), "merchant_id must be"),
+            (ledger(rows, merchant="１２３４５６７８"), "merchant_id must be"),
+            (ledger(rows, merchant="12345679"), "does not match"),
+            (ledger(rows * 2).replace(b"ORD,,100,CNY,12345678", b"ORD,,100,CNY,12345679", 1), "only one ERP"),
+            (ledger([]), "ERP: no detail rows"),
+        ]:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(InputError, message) as exc:
+                    reconcile(lhs, malformed, period=DAY)
+                self.assertNotIn("12345678", str(exc.exception))
+        with self.assertRaisesRegex(InputError, "WeChat: no detail rows"):
+            reconcile(bill([]), rhs, period=DAY)
+        self.assertTrue(reconcile(lhs, rhs, period=DAY)["summary"]["clean"])
+
     def test_dates_and_totals_fail_closed(self):
         with self.assertRaisesRegex(InputError,"footer amount"):
             reconcile(bill([pay("ORD")],footer_override=["1","0","0","0","0","0","0"]),ledger([]),period=DAY)
@@ -91,20 +111,20 @@ class Reconciler(unittest.TestCase):
         with self.assertRaisesRegex(InputError,"outside the requested"):
             reconcile(bill([pay("ORD")]),ledger([]),period="2026-12-15")
         with self.assertRaises(InputError):
-            reconcile(bill([]),ledger([]),period="2026-02-30")
+            reconcile(bill([pay("ORD")]),ledger([]),period="2026-02-30")
 
     def test_rejects_tainted_or_bad_schema(self):
         # Accepted cent integers must survive exact JSON transfer to JS.
         with self.assertRaisesRegex(InputError,"amount"):
-            reconcile(bill([]), ledger([("payment","ORD","","99999999999999.99")]), period=DAY)
+            reconcile(bill([pay("ORD")]), ledger([("payment","ORD","","99999999999999.99")]), period=DAY)
         with self.assertRaisesRegex(InputError,"invalid merchant order"):
-            reconcile(bill([]),ledger([("payment","=evil","","1")]),period=DAY)
+            reconcile(bill([pay("ORD")]),ledger([("payment","=evil","","1")]),period=DAY)
         with self.assertRaisesRegex(InputError,"amount"):
-            reconcile(bill([]),ledger([("payment","ABC","","1.001")]),period=DAY)
+            reconcile(bill([pay("ORD")]),ledger([("payment","ABC","","1.001")]),period=DAY)
         with self.assertRaisesRegex(InputError,"footer"):
             reconcile(csv_bytes([ALL_HEADER]),ledger([]),period=DAY)
         with self.assertRaisesRegex(InputError,"malformed CSV"):
-            reconcile(bill([]),csv_bytes([LEDGER])+b'"foo',period=DAY)
+            reconcile(bill([pay("ORD")]),csv_bytes([LEDGER])+b'"foo',period=DAY)
 
 
 def xlsx_bytes(rows, *, sheet_count=1, mutate=None):
@@ -133,7 +153,7 @@ class WorkbookReconciler(unittest.TestCase):
         payment[22] = "`0.32000"
         payment[26] = None
         lhs = xlsx_bytes([ALL_HEADER, payment, FOOTER, ["`1.0",91,0,0,0.32,100,0]])
-        rhs = xlsx_bytes([LEDGER,[date(2026,12,16),"payment","ORD-001",None,99.99,"CNY"]])
+        rhs = xlsx_bytes([LEDGER,[date(2026,12,16),"payment","ORD-001",None,99.99,"CNY","12345678"]])
         out = reconcile(lhs,rhs,period=DAY)
         self.assertEqual(out["inputs"]["left"]["sha256"],hashlib.sha256(lhs).hexdigest())
         issue = out["issues"][0]
@@ -141,18 +161,18 @@ class WorkbookReconciler(unittest.TestCase):
         self.assertTrue(reconcile(lhs,ledger([("payment","ORD-001","","100")]),period=DAY)["summary"]["clean"])
 
     def test_rejects_formula_boolean_error_numeric_ids_and_ambiguous_cents(self):
-        for k, value, error in [(4, "=1+1","formula"), (4, True,"boolean"),(4,"#DIV/0!","error"),(2,12345678901234567,"stored as text"),(4,0.123,"ambiguous")]:
+        for k, value, error in [(4, "=1+1","formula"), (4, True,"boolean"),(4,"#DIV/0!","error"),(2,12345678901234567,"stored as text"),(4,0.123,"ambiguous"),(6,12345678,"merchant_id must be stored as text")]:
             with self.subTest(value=value):
-                cells = [DAY,"payment","ORDER",None,100,"CNY"]
+                cells = [DAY,"payment","ORDER",None,100,"CNY","12345678"]
                 cells[k] = value
                 with self.assertRaisesRegex(InputError,error):
-                    reconcile(bill([]),xlsx_bytes([LEDGER,cells]),period=DAY)
+                    reconcile(bill([pay("ORDER")]),xlsx_bytes([LEDGER,cells]),period=DAY)
 
     def test_rejects_non_workbooks_hidden_sheets_links_and_bounds(self):
         from zipfile import ZipFile
         def check(data, msg):
             with self.assertRaisesRegex(InputError,msg):
-                reconcile(bill([]),data,period=DAY)
+                reconcile(bill([pay("ORDER")]),data,period=DAY)
         check(b"PKTHIS IS NOT A ZIP","native XLSX")
         check(b"\xd0\xcf\x11\xe0","password-protected")
         check(xlsx_bytes([LEDGER],sheet_count=2),"one visible worksheet")

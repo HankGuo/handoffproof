@@ -242,7 +242,9 @@ def run_row(conn, run_id):
 
 def run_header(row):
     fields = ("id", "label", "period", "status", "created_at")
-    return {**{field: row[field] for field in fields}, "summary": json.loads(row["summary"])}
+    summary = json.loads(row["summary"])
+    summary.setdefault("merchant_identity", "not_verified_legacy")
+    return {**{field: row[field] for field in fields}, "summary": summary}
 
 
 def run_detail(conn, run_id):
@@ -432,7 +434,7 @@ def create_app(config=None):
         period = clean_text(request.form.get("period"), "period", 10)
         tolerance = bounded_int(request.form.get("tolerance_cents", "0") or "0", "tolerance_cents", 0, 100_000)
         ledger, statement = read_file("ledger"), read_file("statement")
-        fingerprint = digest(dumps([1, digest(ledger), digest(statement), period, tolerance]).encode("utf-8"))
+        fingerprint = digest(dumps([2, digest(ledger), digest(statement), period, tolerance]).encode("utf-8"))
         conn = get_db()
         existing = conn.execute("SELECT id FROM runs WHERE fingerprint=?", (fingerprint,)).fetchone()
         if existing:
@@ -477,8 +479,11 @@ def create_app(config=None):
             raise ApiError("state must be waived or open")
         note = clean_text(body.get("note"), "note", 1000)
         with transaction(get_db()) as conn:
-            if run_row(conn, run_id)["status"] != "open":
+            row = run_row(conn, run_id)
+            if row["status"] != "open":
                 raise ApiError("Approved runs cannot be edited", 409)
+            if run_header(row)["summary"]["merchant_identity"] != "source_ids_match":
+                raise ApiError("Legacy run has no verified source merchant IDs; re-import both files", 409)
             previous = conn.execute("SELECT state,note FROM issues WHERE run_id=? AND id=?", (run_id, issue_id)).fetchone()
             if previous is None:
                 raise ApiError("Issue not found", 404)
@@ -496,8 +501,11 @@ def create_app(config=None):
         body = json_input()
         note = clean_text(body.get("note"), "note", 1000)
         with transaction(get_db()) as conn:
-            if run_row(conn, run_id)["status"] != "open":
+            row = run_row(conn, run_id)
+            if row["status"] != "open":
                 raise ApiError("Run is already approved", 409)
+            if run_header(row)["summary"]["merchant_identity"] != "source_ids_match":
+                raise ApiError("Legacy run has no verified source merchant IDs; re-import both files", 409)
             if conn.execute("SELECT 1 FROM issues WHERE run_id=? AND state='open' LIMIT 1", (run_id,)).fetchone():
                 raise ApiError("Resolve or document all open exceptions before approval", 409)
             conn.execute("UPDATE runs SET status='approved',approved_at=?,approval_note=? WHERE id=?", (now(), note, run_id))
@@ -511,7 +519,7 @@ def create_app(config=None):
         with transaction(get_db(), immediate=False) as conn:
             detail = run_detail(conn, run_id)
         receipt = {
-            "format": "handoffproof-desk/v1", "run": detail, "review_status": detail["status"],
+            "format": "handoffproof-desk/v2", "run": detail, "review_status": detail["status"],
             "integrity_sha256": digest(dumps(detail).encode("utf-8")),
             "notice": "Internal process record; not an authenticated signature, bank reconciliation, or statutory audit.",
         }
@@ -526,12 +534,13 @@ def create_app(config=None):
         writer = csv.writer(buf)
         columns = ("id", "code", "kind", "order_id", "refund_id", "left_cents", "right_cents",
                    "left_lines", "right_lines", "state", "note")
-        writer.writerow(["record", "run_id", "period", "review_status", *columns])
+        writer.writerow(["record", "run_id", "period", "review_status", *columns, "merchant_identity"])
+        identity = detail["summary"]["merchant_identity"]
         ancestry = [detail["id"], detail["period"], detail["status"]]
-        writer.writerow(["run", *ancestry, *([""] * (len(columns) - 1)), guard_excel(detail["approval_note"] or "")])
+        writer.writerow(["run", *ancestry, *([""] * (len(columns) - 1)), guard_excel(detail["approval_note"] or ""), identity])
         for issue in detail["issues"]:
             values = [issue.get(name, "") for name in columns]
-            writer.writerow(["issue", *ancestry, *(guard_excel(dumps(x) if isinstance(x, list) else x) for x in values)])
+            writer.writerow(["issue", *ancestry, *(guard_excel(dumps(x) if isinstance(x, list) else x) for x in values), identity])
         return attachment("\ufeff" + buf.getvalue(), detail, "csv", "text/csv; charset=utf-8")
 
     def attachment(content, detail, extension, content_type):

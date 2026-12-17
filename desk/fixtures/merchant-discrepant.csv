@@ -1,4 +1,4 @@
-event_date,kind,order_id,refund_id,amount,currency
-2026-12-16,payment,ORDER-100,,100,CNY
-2026-12-16,payment,ORDER-200,,101,CNY
-2026-12-16,refund,ORDER-100,RF-01,30,CNY
+event_date,kind,order_id,refund_id,amount,currency,merchant_id
+2026-12-16,payment,ORDER-100,,100,CNY,12345678
+2026-12-16,payment,ORDER-200,,101,CNY,12345678
+2026-12-16,refund,ORDER-100,RF-01,30,CNY,12345678

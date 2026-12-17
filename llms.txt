@@ -1,0 +1,11 @@
+# HandoffProof
+
+> HandoffProof Desk is a self-hosted, single-organization workbench for reviewing a merchant's ERP events against WeChat Pay ALL transaction bills. The separate static demo is not the server product.
+
+- [Desk setup, file format and limitations](desk/README.md): single merchant, CNY and one UTC+8 day; checks source merchant IDs before reconciliation.
+- [Operations](desk/OPERATIONS.md): deployment and backup guidance.
+- [Verification](desk/VERIFICATION.md): synthetic and format-compatibility evidence and limits.
+- [Security policy](SECURITY.md): reporting and data handling.
+
+The Desk does not move funds, check bank settlement, attest source ownership,
+authenticate signers or provide a statutory audit.

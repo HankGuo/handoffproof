@@ -85,6 +85,8 @@ def _as_text(cell, source, line, index, footer_values):
             raise WorkbookInputError(f"line {line}: unsupported time precision or non-midnight ERP date")
         return value.strftime("%Y-%m-%d %H:%M:%S") if source == "WeChat" else value.strftime("%Y-%m-%d")
     if isinstance(value, (int, float)):
+        if source == "ERP" and index == 6:
+            raise WorkbookInputError(f"line {line}: merchant_id must be stored as text")
         identifier = source == "ERP" and index in (2, 3) or source == "WeChat" and not footer_values and index in (5, 6, 14, 15)
         if identifier:
             if source == "WeChat" and index in (14,15) and value == 0:

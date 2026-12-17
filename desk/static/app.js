@@ -13,6 +13,7 @@ const resp=await fetch(path,options);const data=await resp.json().catch(()=>null
 if(!resp.ok){if(resp.status===401&&path!=="/api/login")show("");throw Error(data?.error??("请求失败："+resp.status));}
 return data??{};}
 const runName=r=>r.status==="approved"&&r.summary?.issue_count>0?"已批准 · 保留差异":names[r.status]??r.status;
+const identityChecked=r=>r.summary?.merchant_identity==="source_ids_match";
 const runUrl=id=>"/api/runs/"+encodeURIComponent(id);
 const cents=x=>x===null||x===undefined?"—":new Intl.NumberFormat("zh-CN",{style:"currency",currency:"CNY"}).format(x/100);
 function show(value){role=value;$("#sign-in").hidden=Boolean(value);$("#desk").hidden=!value;$("#logout").hidden=!value;$("#who").textContent=names[value]??"";$("#import-panel").hidden=value!=="operator";if(!value){active=null;runRows=[];historyOffset=0;historyTotal=0;$("#runs").replaceChildren();$("#detail").replaceChildren(elt("h2","选择一条记录"));}}
@@ -28,14 +29,15 @@ function noteForm(label,action){const n=elt("form");const field=elt("label","处
 async function reload(){await loadHistory();active=await api(runUrl(active.id));drawHistory();drawRun();}
 function drawRun(){const r=active;if(!r)return;const d=$("#detail");d.replaceChildren();
 const head=elt("div",undefined,"between");put(d,put(head,elt("h2",r.label),elt("span",runName(r),"badge")),elt("p","账期 "+r.period));
+d.append(elt("p",identityChecked(r)?"商户号校验：两份源文件中的商户号一致。":"历史记录：未校验两边商户号；仅供查看，不能继续处理或批准。请重新导入。"));
 const grid=elt("dl",undefined,"stats");
-for(const [key,value] of Object.entries(r.summary??{})){if(key==="period"||key==="counts")continue;const metric=elt("div",undefined,"metric");grid.append(put(metric,elt("dt",labels[key]??key),elt("dd",typeof value==="object"?JSON.stringify(value):typeof value==="boolean"?(value?"是":"否"):String(value))));}
+for(const [key,value] of Object.entries(r.summary??{})){if(key==="period"||key==="counts"||key==="merchant_identity")continue;const metric=elt("div",undefined,"metric");grid.append(put(metric,elt("dt",labels[key]??key),elt("dd",typeof value==="object"?JSON.stringify(value):typeof value==="boolean"?(value?"是":"否"):String(value))));}
 d.append(grid);
 if(r.inputs)d.append(detailBox("导入文件信息",r.inputs));
 const actions=elt("div",undefined,"actions");
 if(r.status==="approved"){for(const fmt of ["json","csv"]){const a=elt("a","导出 "+fmt.toUpperCase(),"button");a.href=runUrl(r.id)+"/export."+fmt;actions.append(a);}}
 d.append(actions);
-if(role==="reviewer"&&r.status==="open"){d.append(elt("p","请审核差异及处置说明。是否允许批准，由服务端按实际状态判定。"),noteForm("批准本次稽核",async note=>{await api(runUrl(r.id)+"/approve",{note});await reload();}));}
+if(role==="reviewer"&&r.status==="open"&&identityChecked(r)){d.append(elt("p","请审核差异及处置说明。是否允许批准，由服务端按实际状态判定。"),noteForm("批准本次稽核",async note=>{await api(runUrl(r.id)+"/approve",{note});await reload();}));}
 const list=r.issues??[];
 const toolbar=elt("div",undefined,"between"), label=elt("label","差异状态");const select=elt("select");select.id="issue-filter";for(const [v,t] of [["all","全部"],["open","待处理"],["waived","已说明放行"]]){const o=elt("option",t);o.value=v;o.selected=v===filter;select.append(o);}
 select.onchange=()=>{filter=select.value;page=0;drawRun();$("#issue-filter").focus();};label.append(select);
@@ -45,7 +47,7 @@ if(!matching.length)d.append(elt("p","没有符合条件的差异。"));
 for(const i of matching.slice(page*size,(page+1)*size)){const panel=elt("article",undefined,"issue");
 put(panel,put(elt("div",undefined,"between"),elt("h3",(issueNames[i.code]??i.code??i.kind??"差异")+" · "+(i.order_id??"—")+(i.refund_id?" / "+i.refund_id:"")),elt("span",names[i.state]??i.state,"badge "+(i.state==="open"?"warn":""))),elt("p","微信账单 "+cents(i.left_cents)+" / ERP 台账 "+cents(i.right_cents)),detailBox("来源行号",{"微信支付账单":i.left_lines,"ERP 台账":i.right_lines}));
 if(i.note)panel.append(elt("p","处置说明："+i.note));
-if(role==="operator"&&r.status==="open"){const move=i.state==="waived"?"open":"waived";
+if(role==="operator"&&r.status==="open"&&identityChecked(r)){const move=i.state==="waived"?"open":"waived";
 panel.append(noteForm(move==="open"?"重新打开":"说明后放行",async note=>{await api(runUrl(r.id)+"/issues/"+encodeURIComponent(i.id),{state:move,note});await reload();}));}
 d.append(panel);}
 if(last){const controls=elt("div",undefined,"actions");const p=button("上一页",()=>{page--;drawRun();},"quiet"),n=button("下一页",()=>{page++;drawRun();},"quiet");p.disabled=page===0;n.disabled=page===last;d.append(put(controls,p,elt("span",(page+1)+" / "+(last+1)),n));}

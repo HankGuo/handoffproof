@@ -81,8 +81,9 @@ class DeskWorkflow(unittest.TestCase):
         self.assertNotIn("FAKE-PAYER", export.get_data(as_text=True))
         self.assertNotIn("演示商品", export.get_data(as_text=True))
         csv_rows = list(csv.reader(io.StringIO(self.operator.get(run + "/export.csv").get_data(as_text=True).lstrip("\ufeff"))))
-        self.assertEqual(csv_rows[-1][-1], "'=SUM(2,3)")
+        self.assertEqual(csv_rows[-1][-2], "'=SUM(2,3)")
         self.assertEqual(csv_rows[-1][3], "approved")
+        self.assertEqual(csv_rows[-1][-1], "source_ids_match")
         restored = Path(self.tmp.name) / "backup.sqlite"
         backup(self.config["DB_PATH"], restored)
         with sqlite3.connect(restored) as conn:
@@ -100,6 +101,29 @@ class DeskWorkflow(unittest.TestCase):
         old = response.headers["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
         rotated.set_cookie("handoffproof_session", old)
         self.assertEqual(rotated.get("/api/me").status_code, 401)
+
+    def test_mismatch_creates_no_run_and_label_cannot_supply_identity(self):
+        rows = [("payment", "ORD-X", "", "100")]
+        response = self.upload(ledger_bytes=ledger(rows, merchant="87654321"), label="WeChat merchant 12345678")
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("does not match", response.get_json()["error"])
+        self.assertEqual(self.operator.get("/api/runs").get_json()["total"], 0)
+
+    def test_legacy_runs_remain_readable_but_cannot_be_approved_or_marked_verified(self):
+        created = self.upload().get_json()
+        run_id, issue_id = created["id"], created["issues"][0]["id"]
+        with sqlite3.connect(self.config["DB_PATH"]) as conn:
+            old = created["summary"]
+            del old["merchant_identity"]
+            conn.execute("UPDATE runs SET summary=? WHERE id=?", (json.dumps(old), run_id))
+        url = "/api/runs/" + run_id
+        self.assertEqual(self.operator.get(url).get_json()["summary"]["merchant_identity"], "not_verified_legacy")
+        self.assertEqual(self.reviewer.post(url + "/approve", json={"note":"checked"}, headers=self.h).status_code, 409)
+        self.assertEqual(self.operator.post(url + "/issues/" + issue_id, json={"state":"waived","note":"checked"}, headers=self.h).status_code, 409)
+        with sqlite3.connect(self.config["DB_PATH"]) as conn:
+            conn.execute("UPDATE runs SET status='approved' WHERE id=?", (run_id,))
+        self.assertEqual(self.operator.get(url + "/export.json").get_json()["run"]["summary"]["merchant_identity"], "not_verified_legacy")
+        self.assertIn(",not_verified_legacy", self.operator.get(url + "/export.csv").get_data(as_text=True))
 
     def test_auth_csrf_expiration_logout_and_throttling(self):
         outsider = self.app.test_client()
