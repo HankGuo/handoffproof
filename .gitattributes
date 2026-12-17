@@ -1,0 +1,2 @@
+tests/** linguist-detectable=false
+desk/test_*.py linguist-detectable=false

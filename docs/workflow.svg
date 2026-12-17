@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="532" viewBox="0 0 1120 532" role="img" aria-labelledby="wf-title wf-desc">
+  <title id="wf-title">HandoffProof Dual-Layer Verification Workflow</title>
+  <desc id="wf-desc">Declarative handoff.yaml or JSON contracts and UTF-8 CSV files are verified locally by the zero-dependency BigInt engine across Browser UI, Node CLI, and MCP stdio server, producing v1 JSON receipts, in-toto Statement v1 attestations, and printable HTML reports for independent recipient replay. HandoffProof Desk is a separate self-hosted WeChat Pay reconciliation layer.</desc>
+  <defs>
+    <marker id="wf-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 1 L9 5 L0 9 Z" fill="#1b533e"/>
+    </marker>
+    <marker id="wf-arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1 L9 5 L0 9 Z" fill="#58635a"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1120" height="532" rx="18" fill="#f7f5ec"/>
+  <rect x="1" y="1" width="1118" height="530" rx="17" fill="none" stroke="#d5ddd0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <g font-family="system-ui, -apple-system, sans-serif" fill="#182e29">
+    <text x="40" y="44" font-size="12" font-weight="700" letter-spacing="1.4" fill="#1b533e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">LAYER 1 · UNIVERSAL ZERO-DEPENDENCY VERIFIER</text>
+    <text x="40" y="74" font-size="25" font-weight="700">Check the file, not the confidence of the AI that made it</text>
+    <text x="40" y="96" font-size="13.5" fill="#58635a">Declarative handoff.yaml contracts · Native BigInt 4-decimal arithmetic · Reproducible receipts &amp; in-toto v1</text>
+  </g>
+
+  <!-- Stage 01: Inputs -->
+  <g>
+    <rect x="40" y="116" width="275" height="196" rx="10" fill="#fffef8" stroke="#9db2a4" stroke-width="1.5"/>
+    <text x="58" y="142" font-size="11.5" font-weight="700" letter-spacing="1.1" fill="#1b533e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">01 · AGREED INPUTS</text>
+    <rect x="58" y="156" width="239" height="62" rx="6" fill="#f2f5eb" stroke="#c9d1c4"/>
+    <text x="70" y="177" font-size="14" font-weight="700" fill="#182e29" font-family="system-ui, sans-serif">handoff.yaml / JSON</text>
+    <text x="70" y="196" font-size="11.5" fill="#58635a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">columns · rows · unique · sum</text>
+    <text x="70" y="211" font-size="11.5" fill="#1b533e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">range · cross_column (BigInt)</text>
+
+    <rect x="58" y="230" width="239" height="62" rx="6" fill="#f2f5eb" stroke="#c9d1c4"/>
+    <text x="70" y="251" font-size="14" font-weight="700" fill="#182e29" font-family="system-ui, sans-serif">Candidate CSV Bytes</text>
+    <text x="70" y="270" font-size="12" fill="#58635a" font-family="system-ui, sans-serif">UTF-8 CSV · up to 5 MiB</text>
+    <text x="70" y="285" font-size="11.5" fill="#58635a" font-family="system-ui, sans-serif">Stays local — zero file upload</text>
+  </g>
+
+  <!-- Stage 02: Engine & Surfaces -->
+  <g>
+    <rect x="375" y="116" width="370" height="196" rx="10" fill="#e2f9a8" stroke="#1b533e" stroke-width="1.5"/>
+    <text x="393" y="142" font-size="11.5" font-weight="700" letter-spacing="1.1" fill="#1b533e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">02 · DETERMINISTIC ENGINE (engine.mjs)</text>
+    <text x="393" y="170" font-size="17" font-weight="700" fill="#182e29" font-family="system-ui, sans-serif">Native BigInt Fixed-Point + SHA-256</text>
+    <text x="393" y="192" font-size="12.5" fill="#2c443b" font-family="system-ui, sans-serif">Exact 4-decimal math (0.1 + 0.2 == 0.3, zero float drift).</text>
+    <text x="393" y="211" font-size="12.5" fill="#2c443b" font-family="system-ui, sans-serif">Zero runtime npm deps · No eval · No cloud API calls.</text>
+
+    <!-- 3 Run Surfaces -->
+    <rect x="393" y="230" width="106" height="62" rx="6" fill="#fffef8" stroke="#89a594"/>
+    <text x="404" y="251" font-size="12.5" font-weight="700" fill="#182e29" font-family="system-ui, sans-serif">Browser UI</text>
+    <text x="404" y="269" font-size="11" fill="#58635a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">index.html</text>
+    <text x="404" y="284" font-size="10.5" fill="#58635a" font-family="system-ui, sans-serif">Offline · EN/ZH</text>
+
+    <rect x="507" y="230" width="106" height="62" rx="6" fill="#fffef8" stroke="#89a594"/>
+    <text x="518" y="251" font-size="12.5" font-weight="700" fill="#182e29" font-family="system-ui, sans-serif">Node CLI</text>
+    <text x="518" y="269" font-size="11" fill="#58635a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cli.mjs</text>
+    <text x="518" y="284" font-size="10.5" fill="#58635a" font-family="system-ui, sans-serif">Exit 0 / 2 / 1</text>
+
+    <rect x="621" y="230" width="106" height="62" rx="6" fill="#fffef8" stroke="#89a594"/>
+    <text x="632" y="251" font-size="12.5" font-weight="700" fill="#182e29" font-family="system-ui, sans-serif">MCP Server</text>
+    <text x="632" y="269" font-size="11" fill="#58635a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">mcp.mjs</text>
+    <text x="632" y="284" font-size="10.5" fill="#58635a" font-family="system-ui, sans-serif">JSON-RPC stdio</text>
+  </g>
+
+  <!-- Stage 03: Outputs -->
+  <g>
+    <rect x="805" y="116" width="275" height="196" rx="10" fill="#fffef8" stroke="#9db2a4" stroke-width="1.5"/>
+    <text x="823" y="142" font-size="11.5" font-weight="700" letter-spacing="1.1" fill="#1b533e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">03 · PORTABLE EVIDENCE</text>
+
+    <rect x="823" y="156" width="239" height="40" rx="6" fill="#f2f5eb" stroke="#c9d1c4"/>
+    <text x="835" y="174" font-size="13" font-weight="700" fill="#182e29" font-family="system-ui, sans-serif">v1 JSON Receipt</text>
+    <text x="835" y="190" font-size="11" fill="#58635a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">fileSha256 + specSha256 + checks</text>
+
+    <rect x="823" y="204" width="239" height="40" rx="6" fill="#eef7df" stroke="#89a594"/>
+    <text x="835" y="222" font-size="13" font-weight="700" fill="#182e29" font-family="system-ui, sans-serif">in-toto Statement v1</text>
+    <text x="835" y="238" font-size="11" fill="#1b533e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">in-toto.io/Statement/v1 JSON</text>
+
+    <rect x="823" y="252" width="239" height="40" rx="6" fill="#f2f5eb" stroke="#c9d1c4"/>
+    <text x="835" y="270" font-size="13" font-weight="700" fill="#182e29" font-family="system-ui, sans-serif">Printable HTML / PDF Sheet</text>
+    <text x="835" y="286" font-size="11" fill="#58635a" font-family="system-ui, sans-serif">Offline acceptance report · No raw rows</text>
+  </g>
+
+  <!-- Primary flow arrows -->
+  <g fill="none" stroke="#1b533e" stroke-width="2" marker-end="url(#wf-arrow)">
+    <path d="M315 214 H366"/>
+    <path d="M745 214 H796"/>
+  </g>
+
+  <!-- Stage 04: Recipient Replay -->
+  <g>
+    <rect x="40" y="346" width="1040" height="64" rx="10" fill="#fffef8" stroke="#9db2a4" stroke-width="1.5"/>
+    <text x="60" y="372" font-size="11.5" font-weight="700" letter-spacing="1.1" fill="#1b533e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">04 · INDEPENDENT RECIPIENT REPLAY</text>
+    <text x="60" y="395" font-size="13.5" fill="#182e29" font-family="system-ui, sans-serif">Recipient reruns the agreed contract against original CSV bytes to confirm <tspan font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-weight="700" fill="#1b533e">reproduced</tspan> vs <tspan font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-weight="700" fill="#9a3027">mismatch</tspan> — reproducibility without trust in sender screenshots.</text>
+  </g>
+  <g fill="none" stroke="#58635a" stroke-width="1.8" marker-end="url(#wf-arrow-muted)">
+    <path d="M942 312 V338"/>
+    <path d="M177 312 V338"/>
+  </g>
+
+  <!-- Layer Divider -->
+  <line x1="40" y1="428" x2="1080" y2="428" stroke="#b9c6b8" stroke-width="1.5" stroke-dasharray="6 5"/>
+
+  <!-- Layer 2: Desk -->
+  <g>
+    <rect x="40" y="444" width="1040" height="66" rx="10" fill="#eef2e7" stroke="#9db2a4" stroke-width="1.5"/>
+    <text x="60" y="469" font-size="11.5" font-weight="700" letter-spacing="1.1" fill="#182e29" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">LAYER 2 · HANDOFFPROOF DESK (desk/) — SEPARATE SELF-HOSTED APPLICATION</text>
+    <text x="60" y="493" font-size="13.5" fill="#2c443b" font-family="system-ui, sans-serif">WeChat Pay ALL reconciliation workbench (Python · Flask · SQLite · Docker): ERP order ledger vs official bill, durable exception queue &amp; dual operator/reviewer approval.</text>
+  </g>
+</svg>
