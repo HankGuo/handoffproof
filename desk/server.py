@@ -32,7 +32,14 @@ SESSION_LIFETIME = 8 * 60 * 60
 LOGIN_WINDOW_SECONDS, LOGIN_ATTEMPTS = 300, 8
 MAX_EXCEPTIONS = 10_000
 ROLES = ("operator", "reviewer")
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+CLOSE_POLICY = {"id": "exact-cents-v1", "tolerance_cents": 0}
+EXCEPTION_REASONS = ("timing_difference", "documented_adjustment", "other_documented")
+CLOSE_RECEIPTS_DDL = """CREATE TABLE close_receipts(
+    run_id TEXT PRIMARY KEY REFERENCES runs(id),
+    reviewed_revision INTEGER NOT NULL,
+    snapshot TEXT NOT NULL, sha256 TEXT NOT NULL
+)"""
 DDL = (
     """CREATE TABLE runs(
        id TEXT PRIMARY KEY, label TEXT NOT NULL, period TEXT NOT NULL,
@@ -44,8 +51,9 @@ DDL = (
     """CREATE TABLE issues(
        run_id TEXT NOT NULL REFERENCES runs(id), id TEXT NOT NULL, data TEXT NOT NULL,
        state TEXT NOT NULL CHECK(state IN ('open','waived')), note TEXT,
-       PRIMARY KEY(run_id,id)
+       reason_code TEXT, PRIMARY KEY(run_id,id)
     )""",
+    CLOSE_RECEIPTS_DDL,
     "CREATE INDEX issues_open_idx ON issues(run_id,state)",
     """CREATE TABLE audit(
        id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), actor TEXT NOT NULL,
@@ -106,6 +114,10 @@ def init_db(path):
             if version == 0:
                 for statement in DDL:
                     conn.execute(statement)
+                conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            elif version == 1:
+                conn.execute("ALTER TABLE issues ADD COLUMN reason_code TEXT")
+                conn.execute(CLOSE_RECEIPTS_DDL)
                 conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             elif version != SCHEMA_VERSION:
                 raise RuntimeError(f"Unsupported database schema {version}; restore using compatible Desk version")
@@ -247,10 +259,21 @@ def run_header(row):
     return {**{field: row[field] for field in fields}, "summary": summary}
 
 
-def run_detail(conn, run_id):
-    row = run_row(conn, run_id)
+def close_policy(row):
+    return json.loads(row["summary"]).get("close_policy")
+
+
+def require_current_policy(row):
+    if run_header(row)["summary"]["merchant_identity"] != "source_ids_match":
+        raise ApiError("Legacy run has no verified source merchant IDs; re-import both files", 409)
+    if close_policy(row) != CLOSE_POLICY:
+        raise ApiError("该历史批次未采用当前关账规则，请重新导入两份原始文件。", 409)
+
+
+def live_run_detail(conn, row):
+    run_id = row["id"]
     issues = [
-        {**json.loads(issue["data"]), "state": issue["state"], "note": issue["note"]}
+        {**json.loads(issue["data"]), "state": issue["state"], "note": issue["note"], "reason_code": issue["reason_code"]}
         for issue in conn.execute("SELECT * FROM issues WHERE run_id=? ORDER BY rowid", (run_id,))
     ]
     audit = [
@@ -260,7 +283,23 @@ def run_detail(conn, run_id):
     return {
         **run_header(row), "inputs": json.loads(row["inputs"]), "issues": issues, "audit": audit,
         "approved_at": row["approved_at"], "approval_note": row["approval_note"],
+        "revision": audit[-1]["id"] if audit else None,
     }
+
+
+def run_detail(conn, run_id):
+    row = run_row(conn, run_id)
+    seal = conn.execute("SELECT reviewed_revision,snapshot,sha256 FROM close_receipts WHERE run_id=?", (run_id,)).fetchone()
+    if seal is not None:
+        snapshot = seal["snapshot"]
+        if not hmac.compare_digest(digest(snapshot.encode("utf-8")), seal["sha256"]):
+            raise ApiError("关账快照完整性校验失败，不能导出。", 500)
+        return {**json.loads(snapshot), "seal": {
+            "status": "sealed", "reviewed_revision": seal["reviewed_revision"], "snapshot_sha256": seal["sha256"],
+        }}
+    if row["status"] == "approved" and close_policy(row) == CLOSE_POLICY and run_header(row)["summary"]["merchant_identity"] == "source_ids_match":
+        raise ApiError("缺少已审批关账快照，不能导出。", 500)
+    return {**live_run_detail(conn, row), "seal": {"status": "legacy_unbound" if row["status"] == "approved" else "draft"}}
 
 
 def append_event(conn, run_id, actor, action, detail):
@@ -432,9 +471,9 @@ def create_app(config=None):
             raise ApiError("Expected multipart form data")
         label = clean_text(request.form.get("label"), "label", 100)
         period = clean_text(request.form.get("period"), "period", 10)
-        tolerance = bounded_int(request.form.get("tolerance_cents", "0") or "0", "tolerance_cents", 0, 100_000)
+        tolerance = bounded_int(request.form.get("tolerance_cents", "0") or "0", "tolerance_cents", 0, 0)
         ledger, statement = read_file("ledger"), read_file("statement")
-        fingerprint = digest(dumps([2, digest(ledger), digest(statement), period, tolerance]).encode("utf-8"))
+        fingerprint = digest(dumps([3, digest(ledger), digest(statement), period, CLOSE_POLICY]).encode("utf-8"))
         conn = get_db()
         existing = conn.execute("SELECT id FROM runs WHERE fingerprint=?", (fingerprint,)).fetchone()
         if existing:
@@ -443,6 +482,7 @@ def create_app(config=None):
         # Compute outside the write transaction; large CSV parsing must not hold a database lock.
         try:
             result = reconcile(statement, ledger, period=period, tolerance_cents=tolerance)
+            result["summary"]["close_policy"] = CLOSE_POLICY
         except InputError as exc:
             raise ApiError(str(exc), 422) from exc
         if len(result["issues"]) > MAX_EXCEPTIONS:
@@ -478,19 +518,23 @@ def create_app(config=None):
         if state not in ("waived", "open"):
             raise ApiError("state must be waived or open")
         note = clean_text(body.get("note"), "note", 1000)
+        reason_code = body.get("reason_code")
+        if state == "waived" and reason_code not in EXCEPTION_REASONS:
+            raise ApiError("请选一个明确的例外处置类别。")
+        if state == "open" and reason_code is not None:
+            raise ApiError("重新打开的差异不能同时选择放行类别。")
         with transaction(get_db()) as conn:
             row = run_row(conn, run_id)
             if row["status"] != "open":
                 raise ApiError("Approved runs cannot be edited", 409)
-            if run_header(row)["summary"]["merchant_identity"] != "source_ids_match":
-                raise ApiError("Legacy run has no verified source merchant IDs; re-import both files", 409)
-            previous = conn.execute("SELECT state,note FROM issues WHERE run_id=? AND id=?", (run_id, issue_id)).fetchone()
+            require_current_policy(row)
+            previous = conn.execute("SELECT state,note,reason_code FROM issues WHERE run_id=? AND id=?", (run_id, issue_id)).fetchone()
             if previous is None:
                 raise ApiError("Issue not found", 404)
-            if previous["state"] != state or previous["note"] != note:
-                conn.execute("UPDATE issues SET state=?,note=? WHERE run_id=? AND id=?", (state, note, run_id, issue_id))
+            if (previous["state"], previous["note"], previous["reason_code"]) != (state, note, reason_code):
+                conn.execute("UPDATE issues SET state=?,note=?,reason_code=? WHERE run_id=? AND id=?", (state, note, reason_code, run_id, issue_id))
                 append_event(conn, run_id, g.role, "issue_disposition", {
-                    "id": issue_id, "previous_state": previous["state"], "state": state, "note": note,
+                    "id": issue_id, "previous_state": previous["state"], "state": state, "note": note, "reason_code": reason_code,
                 })
             detail = run_detail(conn, run_id)
         return jsonify(detail)
@@ -504,12 +548,20 @@ def create_app(config=None):
             row = run_row(conn, run_id)
             if row["status"] != "open":
                 raise ApiError("Run is already approved", 409)
-            if run_header(row)["summary"]["merchant_identity"] != "source_ids_match":
-                raise ApiError("Legacy run has no verified source merchant IDs; re-import both files", 409)
+            require_current_policy(row)
+            reviewed_revision = body.get("reviewed_revision")
+            latest = conn.execute("SELECT max(id) FROM audit WHERE run_id=?", (run_id,)).fetchone()[0]
+            if type(reviewed_revision) is not int or reviewed_revision != latest:
+                raise ApiError("复核版本已变化或未指定，请重新读取差异后再批准。", 409)
             if conn.execute("SELECT 1 FROM issues WHERE run_id=? AND state='open' LIMIT 1", (run_id,)).fetchone():
                 raise ApiError("Resolve or document all open exceptions before approval", 409)
             conn.execute("UPDATE runs SET status='approved',approved_at=?,approval_note=? WHERE id=?", (now(), note, run_id))
-            append_event(conn, run_id, g.role, "approved", {"note": note})
+            append_event(conn, run_id, g.role, "approved", {
+                "note": note, "reviewed_revision": reviewed_revision, "policy": CLOSE_POLICY["id"],
+            })
+            snapshot = dumps(live_run_detail(conn, run_row(conn, run_id)))
+            conn.execute("INSERT INTO close_receipts(run_id,reviewed_revision,snapshot,sha256) VALUES(?,?,?,?)",
+                         (run_id, reviewed_revision, snapshot, digest(snapshot.encode("utf-8"))))
             detail = run_detail(conn, run_id)
         return jsonify(detail)
 
@@ -519,7 +571,7 @@ def create_app(config=None):
         with transaction(get_db(), immediate=False) as conn:
             detail = run_detail(conn, run_id)
         receipt = {
-            "format": "handoffproof-desk/v2", "run": detail, "review_status": detail["status"],
+            "format": "handoffproof-desk/v3", "run": detail, "review_status": detail["status"],
             "integrity_sha256": digest(dumps(detail).encode("utf-8")),
             "notice": "Internal process record; not an authenticated signature, bank reconciliation, or statutory audit.",
         }
@@ -534,13 +586,15 @@ def create_app(config=None):
         writer = csv.writer(buf)
         columns = ("id", "code", "kind", "order_id", "refund_id", "left_cents", "right_cents",
                    "left_lines", "right_lines", "state", "note")
-        writer.writerow(["record", "run_id", "period", "review_status", *columns, "merchant_identity"])
+        writer.writerow(["record", "run_id", "period", "review_status", *columns, "merchant_identity",
+                         "reason_code", "seal_status", "reviewed_revision", "snapshot_sha256"])
+        close_metadata = [detail["seal"].get(key, "") for key in ("status", "reviewed_revision", "snapshot_sha256")]
         identity = detail["summary"]["merchant_identity"]
         ancestry = [detail["id"], detail["period"], detail["status"]]
-        writer.writerow(["run", *ancestry, *([""] * (len(columns) - 1)), guard_excel(detail["approval_note"] or ""), identity])
+        writer.writerow(["run", *ancestry, *([""] * (len(columns) - 1)), guard_excel(detail["approval_note"] or ""), identity, "", *close_metadata])
         for issue in detail["issues"]:
             values = [issue.get(name, "") for name in columns]
-            writer.writerow(["issue", *ancestry, *(guard_excel(dumps(x) if isinstance(x, list) else x) for x in values), identity])
+            writer.writerow(["issue", *ancestry, *(guard_excel(dumps(x) if isinstance(x, list) else x) for x in values), identity, issue.get("reason_code") or "", *close_metadata])
         return attachment("\ufeff" + buf.getvalue(), detail, "csv", "text/csv; charset=utf-8")
 
     def attachment(content, detail, extension, content_type):

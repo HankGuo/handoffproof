@@ -39,13 +39,7 @@ jobs:
         env:
           PYTHON_BIN: ${{ github.workspace }}/.venv/bin/python
       - run: docker build -t handoffproof-desk:test desk
-      - name: Boot container and verify readiness
-        run: |
-          set -eu
-          docker run --rm -d --name handoffproof-ci -p 127.0.0.1:18080:8080 \
-            -e DESK_ORIGIN=http://127.0.0.1:18080 \
-            -e DESK_SECRET=test-only-32-chars-public-ci-data-12345 \
-            -e DESK_OPERATOR_PASSWORD=test-only-operator-ci \
-            -e DESK_REVIEWER_PASSWORD=test-only-reviewer-ci handoffproof-desk:test
-          trap 'docker logs handoffproof-ci || true; docker stop handoffproof-ci || true' EXIT
-          curl --fail --silent --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18080/healthz
+      - name: Validate the actual container image in Chromium
+        run: node --test tests/desk.e2e.mjs
+        env:
+          DESK_DOCKER_IMAGE: handoffproof-desk:test

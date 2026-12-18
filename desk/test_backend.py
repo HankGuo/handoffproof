@@ -4,13 +4,15 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from werkzeug.test import EnvironBuilder
 
-from server import SESSION_LIFETIME, backup, create_app
+from server import SESSION_LIFETIME, backup, create_app, digest, dumps
 from test_engine import DAY, bill, ledger, pay
+from verify_receipt import verify
 
 
 class DeskWorkflow(unittest.TestCase):
@@ -37,14 +39,14 @@ class DeskWorkflow(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.get_json())
         return res
 
-    def upload(self, client=None, *, ledger_bytes=None, bill_bytes=None, label="December audit"):
+    def upload(self, client=None, *, ledger_bytes=None, bill_bytes=None, label="December audit", tolerance="0"):
         client = client or self.operator
         if ledger_bytes is None:
             ledger_bytes = ledger([("payment", "ORD-X", "", "99.99")])
         if bill_bytes is None:
             bill_bytes = bill([pay("ORD-X")])
         builder = EnvironBuilder(path="/api/runs", method="POST", data={
-            "label": label, "period": DAY, "tolerance_cents": "0",
+            "label": label, "period": DAY, "tolerance_cents": tolerance,
             "ledger": (io.BytesIO(ledger_bytes), "ledger.csv"),
             "statement": (io.BytesIO(bill_bytes), "all.csv"),
         }, headers=self.h)
@@ -65,13 +67,13 @@ class DeskWorkflow(unittest.TestCase):
         self.assertEqual(result["issues"][0]["left_cents"], 10_000)
         self.assertEqual(result["issues"][0]["right_cents"], 9_999)
         self.assertEqual(self.upload().get_json()["id"], run_id)
-        self.assertEqual(self.reviewer.post(run + "/approve", json={"note": "checked"}, headers=self.h).status_code, 409)
+        self.assertEqual(self.reviewer.post(run + "/approve", json={"note": "checked", "reviewed_revision": result["revision"]}, headers=self.h).status_code, 409)
         self.assertEqual(self.operator.post(run + "/approve", json={"note": "checked"}, headers=self.h).status_code, 403)
         self.assertEqual(self.reviewer.post(run + f"/issues/{issue_id}", json={"state": "waived", "note": "not my role"}, headers=self.h).status_code, 403)
         self.assertEqual(self.operator.post(run + f"/issues/{issue_id}", json={"state": "waived", "note": ""}, headers=self.h).status_code, 400)
-        waived = self.operator.post(run + f"/issues/{issue_id}", json={"state": "waived", "note": "=SUM(2,3)"}, headers=self.h)
+        waived = self.operator.post(run + f"/issues/{issue_id}", json={"state": "waived", "note": "=SUM(2,3)", "reason_code": "other_documented"}, headers=self.h)
         self.assertEqual(waived.status_code, 200)
-        approved = self.reviewer.post(run + "/approve", json={"note": "approved 1 cent exception"}, headers=self.h)
+        approved = self.reviewer.post(run + "/approve", json={"note": "approved 1 cent exception", "reviewed_revision": waived.get_json()["revision"]}, headers=self.h)
         self.assertEqual(approved.get_json()["status"], "approved")
         self.assertEqual([x["action"] for x in approved.get_json()["audit"]], ["imported", "issue_disposition", "approved"])
         self.assertEqual(self.operator.post(run + f"/issues/{issue_id}", json={"state": "open", "note": "cannot mutate"}, headers=self.h).status_code, 409)
@@ -81,12 +83,12 @@ class DeskWorkflow(unittest.TestCase):
         self.assertNotIn("FAKE-PAYER", export.get_data(as_text=True))
         self.assertNotIn("演示商品", export.get_data(as_text=True))
         csv_rows = list(csv.reader(io.StringIO(self.operator.get(run + "/export.csv").get_data(as_text=True).lstrip("\ufeff"))))
-        self.assertEqual(csv_rows[-1][-2], "'=SUM(2,3)")
+        self.assertEqual(csv_rows[-1][csv_rows[0].index("note")], "'=SUM(2,3)")
         self.assertEqual(csv_rows[-1][3], "approved")
-        self.assertEqual(csv_rows[-1][-1], "source_ids_match")
+        self.assertEqual(csv_rows[-1][csv_rows[0].index("merchant_identity")], "source_ids_match")
         restored = Path(self.tmp.name) / "backup.sqlite"
         backup(self.config["DB_PATH"], restored)
-        with sqlite3.connect(restored) as conn:
+        with closing(sqlite3.connect(restored)) as conn, conn:
             self.assertEqual(conn.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()[0], "approved")
             self.assertNotIn(b"FAKE-PAYER", restored.read_bytes())
         with self.assertRaises(FileExistsError):
@@ -97,6 +99,25 @@ class DeskWorkflow(unittest.TestCase):
         self.assertIn("SameSite=Strict", response.headers["Set-Cookie"])
         self.assertIn(f"Max-Age={SESSION_LIFETIME}", response.headers["Set-Cookie"])
         self.assertEqual(restarted.get(run).get_json(), approved.get_json())
+        recovered = create_app({**self.config, "DB_PATH": str(restored)}).test_client()
+        self.login(recovered, "reviewer")
+        self.assertEqual(recovered.get(run + "/export.json").data, export.data)
+        packet = export.get_json()
+        self.assertEqual(packet["format"], "handoffproof-desk/v3")
+        close = dict(packet["run"])
+        seal = close.pop("seal")
+        self.assertEqual(seal["reviewed_revision"], waived.get_json()["revision"])
+        self.assertEqual(seal["snapshot_sha256"], digest(dumps(close).encode("utf-8")))
+        self.assertEqual(close["issues"][0]["reason_code"], "other_documented")
+        self.assertEqual(verify(export.data), seal["snapshot_sha256"])
+        with self.assertRaisesRegex(ValueError, "independently supplied"):
+            verify(export.data, "a" * 64)
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            verify(b'{"format":"handoffproof-desk/v3","format":"invalid"}')
+        packet["run"]["seal"]["reviewed_revision"] += 1
+        packet["integrity_sha256"] = digest(dumps(packet["run"]).encode("utf-8"))
+        with self.assertRaisesRegex(ValueError, "does not bind"):
+            verify(dumps(packet).encode("utf-8"))
         rotated = create_app({**self.config, "REVIEWER_PASSWORD": "distinct-rotated-test-role"}).test_client()
         old = response.headers["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
         rotated.set_cookie("handoffproof_session", old)
@@ -112,15 +133,15 @@ class DeskWorkflow(unittest.TestCase):
     def test_legacy_runs_remain_readable_but_cannot_be_approved_or_marked_verified(self):
         created = self.upload().get_json()
         run_id, issue_id = created["id"], created["issues"][0]["id"]
-        with sqlite3.connect(self.config["DB_PATH"]) as conn:
+        with closing(sqlite3.connect(self.config["DB_PATH"])) as conn, conn:
             old = created["summary"]
             del old["merchant_identity"]
             conn.execute("UPDATE runs SET summary=? WHERE id=?", (json.dumps(old), run_id))
         url = "/api/runs/" + run_id
         self.assertEqual(self.operator.get(url).get_json()["summary"]["merchant_identity"], "not_verified_legacy")
         self.assertEqual(self.reviewer.post(url + "/approve", json={"note":"checked"}, headers=self.h).status_code, 409)
-        self.assertEqual(self.operator.post(url + "/issues/" + issue_id, json={"state":"waived","note":"checked"}, headers=self.h).status_code, 409)
-        with sqlite3.connect(self.config["DB_PATH"]) as conn:
+        self.assertEqual(self.operator.post(url + "/issues/" + issue_id, json={"state":"waived","note":"checked","reason_code":"other_documented"}, headers=self.h).status_code, 409)
+        with closing(sqlite3.connect(self.config["DB_PATH"])) as conn, conn:
             conn.execute("UPDATE runs SET status='approved' WHERE id=?", (run_id,))
         self.assertEqual(self.operator.get(url + "/export.json").get_json()["run"]["summary"]["merchant_identity"], "not_verified_legacy")
         self.assertIn(",not_verified_legacy", self.operator.get(url + "/export.csv").get_data(as_text=True))
@@ -135,7 +156,7 @@ class DeskWorkflow(unittest.TestCase):
         self.assertEqual(outsider.post("/api/logout", headers=self.h).status_code, 200)
         outsider.set_cookie("handoffproof_session", stolen_cookie)
         self.assertEqual(outsider.get("/api/me").status_code, 401)
-        with sqlite3.connect(self.config["DB_PATH"]) as conn:
+        with closing(sqlite3.connect(self.config["DB_PATH"])) as conn, conn:
             conn.execute("UPDATE sessions SET expires_at=0")
         self.assertEqual(self.operator.get("/api/me").status_code, 401)
         for _ in range(8):
@@ -155,6 +176,61 @@ class DeskWorkflow(unittest.TestCase):
         self.assertEqual([c for c, _ in results].count(201), 1)
         self.assertEqual(len({b["id"] for _, b in results}), 1)
         self.assertEqual(self.operator.get("/api/runs").get_json()["total"], 1)
+
+    def test_stale_snapshot_and_concurrent_reviewers(self):
+        created = self.upload().get_json()
+        run = "/api/runs/" + created["id"]
+        issue = run + "/issues/" + created["issues"][0]["id"]
+        self.assertEqual(self.operator.post(issue, json={"state": "waived", "note": "first"}, headers=self.h).status_code, 400)
+        first = {"state": "waived", "note": "first", "reason_code": "timing_difference"}
+        snapshot = self.operator.post(issue, json=first, headers=self.h).get_json()
+        noop = self.operator.post(issue, json=first, headers=self.h).get_json()
+        self.assertEqual(snapshot["revision"], noop["revision"])
+        fresh = self.operator.post(issue, json={**first, "note": "updated"}, headers=self.h).get_json()
+        self.assertEqual(self.reviewer.post(run + "/approve", json={
+            "note": "stale", "reviewed_revision": snapshot["revision"],
+        }, headers=self.h).status_code, 409)
+        self.assertEqual(self.reviewer.get(run).get_json()["status"], "open")
+
+        def approve(_):
+            client = self.app.test_client()
+            self.login(client, "reviewer")
+            return client.post(run + "/approve", json={"note": "checked", "reviewed_revision": fresh["revision"]},
+                               headers=self.h).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(approve, range(2))), [200, 409])
+        closed = self.reviewer.get(run).get_json()
+        self.assertEqual(sum(event["action"] == "approved" for event in closed["audit"]), 1)
+        self.assertEqual(closed["seal"]["reviewed_revision"], fresh["revision"])
+
+    def test_amount_policy_and_migration_preserve_old_receipts_without_false_seals(self):
+        self.assertEqual(self.upload(tolerance="1").status_code, 400)
+        self.assertEqual(self.operator.get("/api/runs").get_json()["total"], 0)
+        run = self.upload().get_json()
+        self.assertEqual(run["summary"]["close_policy"], {"id": "exact-cents-v1", "tolerance_cents": 0})
+        original = dict(run["summary"])
+        original.pop("close_policy")
+        with closing(sqlite3.connect(self.config["DB_PATH"], isolation_level=None)) as conn, conn:
+            conn.execute("DROP TABLE close_receipts")
+            conn.execute("ALTER TABLE issues DROP COLUMN reason_code")
+            conn.execute("PRAGMA user_version=1")
+            conn.execute("UPDATE runs SET summary=?, status='approved' WHERE id=?", (json.dumps(original), run["id"]))
+        migrated = create_app(self.config).test_client()
+        self.login(migrated, "reviewer")
+        receipt = migrated.get("/api/runs/" + run["id"] + "/export.json").get_json()
+        self.assertEqual(receipt["run"]["seal"], {"status": "legacy_unbound"})
+
+    def test_export_fails_closed_when_recent_seal_is_corrupt(self):
+        created = self.upload(ledger_bytes=ledger([("payment", "ORD-X", "", "100")])).get_json()
+        url = "/api/runs/" + created["id"]
+        response = self.reviewer.post(url + "/approve", json={"note": "checked", "reviewed_revision": created["revision"]},
+                                      headers=self.h)
+        self.assertEqual(response.status_code, 200)
+        with closing(sqlite3.connect(self.config["DB_PATH"])) as conn, conn:
+            conn.execute("UPDATE close_receipts SET sha256='invalid' WHERE run_id=?", (created["id"],))
+        self.assertEqual(self.reviewer.get(url + "/export.json").status_code, 500)
+        self.assertEqual(self.reviewer.get(url + "/export.csv").status_code, 500)
 
     def test_bad_input_closed_and_query_limits(self):
         self.assertEqual(self.upload(bill_bytes=b"invalid").status_code, 422)

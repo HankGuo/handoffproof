@@ -8,7 +8,7 @@
 HandoffProof is organized as **two cleanly decoupled layers** in one repository:
 
 1. **Universal Zero-Dependency Verifier (root — Browser · CLI · MCP)**: A dependency-free JavaScript (`BigInt` fixed-point) verifier for any CSV deliverable against a declarative `handoff.yaml` or JSON contract, emitting v1 JSON receipts, standard `in-toto Statement v1` attestations, and printable offline HTML/PDF reports.
-2. **[HandoffProof Desk (`desk/`) · 微信支付交易稽核台](desk/README.md)**: A separate self-hosted Python/Flask/SQLite reconciliation workbench for matching merchant ERP order/refund ledgers against official WeChat Pay ALL transaction bills, complete with a durable exception queue and operator/reviewer separation.
+2. **[HandoffProof Desk (`desk/`) · 微信支付交易稽核台](desk/README.md)**: A separate self-hosted Python/Flask/SQLite reconciliation workbench for matching merchant ERP order/refund ledgers against official WeChat Pay ALL transaction bills, with a durable exception queue, exact-cent close policy, revision-bound reviewer approval, and offline verification of sealed receipts.
 
 ---
 
