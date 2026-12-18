@@ -16,6 +16,7 @@ ALL_HEADER = "交易时间,公众账号ID,商户号,特约商户号,设备号,�
 FOOTER = "总交易单数,应结订单总金额,退款总金额,充值券退款总金额,手续费总金额,订单总金额,申请退款总金额".split(",")
 LEDGER = "event_date,kind,order_id,refund_id,amount,currency,merchant_id".split(",")
 TOTAL_FIELDS = (12, 16, 17, 22, 24, 25)
+CLOSE_POLICY = {"id": "exact-cents-v1", "tolerance_cents": 0}
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ROWS = 100_000
 MONEY = re.compile(r"-?[0-9]{1,13}(?:\.[0-9]{1,2})?\Z")

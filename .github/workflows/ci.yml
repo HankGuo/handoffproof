@@ -43,3 +43,4 @@ jobs:
         run: node --test tests/desk.e2e.mjs
         env:
           DESK_DOCKER_IMAGE: handoffproof-desk:test
+          PYTHON_BIN: ${{ github.workspace }}/.venv/bin/python

@@ -4,6 +4,12 @@ import hashlib
 import hmac
 import json
 import re
+from pathlib import Path
+
+try:
+    from .engine import CLOSE_POLICY, MAX_BYTES, reconcile
+except ImportError:
+    from engine import CLOSE_POLICY, MAX_BYTES, reconcile
 
 
 MAX_RECEIPT_BYTES = 32 * 1024 * 1024
@@ -30,7 +36,7 @@ def unique_keys(pairs):
     return value
 
 
-def verify(raw, expected_sha256=None):
+def _verified_run(raw, expected_sha256):
     if len(raw) > MAX_RECEIPT_BYTES:
         raise ValueError("Receipt exceeds the 32 MiB verifier limit")
     obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
@@ -61,20 +67,71 @@ def verify(raw, expected_sha256=None):
         raise ValueError("Approval event does not bind the reviewed revision")
     if expected_sha256 is not None and not matches(checksum, expected_sha256):
         raise ValueError("Snapshot does not match the independently supplied digest")
+    return run, checksum
+
+
+def verify(raw, expected_sha256=None):
+    return _verified_run(raw, expected_sha256)[1]
+
+
+def verify_sources(raw, statement, ledger, expected_sha256=None):
+    """Replay the domain engine, not human exception decisions."""
+    run, checksum = _verified_run(raw, expected_sha256)
+    summary = run.get("summary")
+    if not isinstance(summary, dict) or summary.get("close_policy") != CLOSE_POLICY:
+        raise ValueError("Receipt does not use the supported exact-cents close policy")
+    inputs = run.get("inputs")
+    if not isinstance(inputs, dict):
+        raise ValueError("Receipt has no source digests")
+    for side, data, name in (("left", statement, "WeChat"), ("right", ledger, "ERP")):
+        if not isinstance(data, bytes) or not data or len(data) > MAX_BYTES:
+            raise ValueError(f"{name} source is empty or exceeds the replay size limit")
+        binding = inputs.get(side)
+        if not isinstance(binding, dict) or not matches(hashlib.sha256(data).hexdigest(), binding.get("sha256")):
+            raise ValueError(f"{name} original bytes do not match the receipt")
+    result = reconcile(statement, ledger, period=run.get("period"), tolerance_cents=CLOSE_POLICY["tolerance_cents"])
+    expected_summary = {**result["summary"], "close_policy": CLOSE_POLICY}
+    if canonical(summary) != canonical(expected_summary) or canonical(inputs) != canonical(result["inputs"]):
+        raise ValueError("Replayed totals or source metadata disagree with the sealed run")
+    recorded = run.get("issues")
+    if not isinstance(recorded, list) or any(not isinstance(issue, dict) for issue in recorded):
+        raise ValueError("Receipt exception evidence is malformed")
+    findings = [
+        {key: value for key, value in issue.items() if key not in {"state", "note", "reason_code"}}
+        for issue in recorded
+    ]
+    if canonical(findings) != canonical(result["issues"]):
+        raise ValueError("Replayed findings disagree with the sealed run")
     return checksum
+
+
+def read_source(path):
+    with path.open("rb") as source:
+        return source.read(MAX_BYTES + 1)
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("receipt", type=argparse.FileType("rb"))
     cli.add_argument("--expected-sha256", help="Optional snapshot digest obtained separately from a trusted channel")
+    cli.add_argument("--statement", type=Path, help="Original WeChat ALL export (required with --ledger)")
+    cli.add_argument("--ledger", type=Path, help="Original ERP export (required with --statement)")
     args = cli.parse_args()
+    replay = args.statement is not None
+    if replay != (args.ledger is not None):
+        cli.error("--statement and --ledger must be supplied together")
     try:
         with args.receipt as receipt:
-            checksum = verify(receipt.read(MAX_RECEIPT_BYTES + 1), args.expected_sha256)
+            raw = receipt.read(MAX_RECEIPT_BYTES + 1)
+        checksum = (verify_sources(raw, read_source(args.statement), read_source(args.ledger), args.expected_sha256)
+                    if replay else verify(raw, args.expected_sha256))
     except (ValueError, OSError, RecursionError) as exc:
         cli.exit(1, f"Cannot verify close receipt: {exc}\n")
-    print(f"Consistent Desk close receipt: {checksum} (not a signature or source authentication)")
+    if replay:
+        print(f"Replayed Desk close receipt against both original source files: {checksum}")
+        print("Replayed computed findings only; not a signature, source authentication, or review of human decisions.")
+    else:
+        print(f"Consistent Desk close receipt: {checksum} (not a signature or source authentication)")
 
 
 if __name__ == "__main__":

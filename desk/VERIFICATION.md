@@ -27,3 +27,10 @@ server during the final round, with fictional inputs.
 ## 双源商户号验证
 
 后续回归使用合成账单：两边一致正常处理，缺字段、空明细、混商户、商户号不符或 ERP XLSX 使用数值单元格均拒绝。浏览器先验证错商户且没有新增历史，然后更换正确账样，从同一入口完成审核、导出和重启复查。历史记录单独检查可读、拒绝新审批、有未校验标记。未验证真实 ERP 出口、上游数据真实性、正式商户身份或银行到账。
+
+
+## 关账凭证离线重跑
+
+`test_verify_receipt.py` 分别验证正确双源、对调或修改原件、自洽但不符合原始计算的凭证，以及汇总或规则不匹配。现有浏览器流程额外把实际下载的 JSON 喂给离线命令，使用合成 ERP CSV 和 WeChat XLSX 原件重跑，互换两份原件必须失败。复核理由不参与引擎重算，仍由人工判断。
+
+设计参考：[in-toto Statement v1](https://in-toto.io/Statement/v1) 的输入制品摘要、[Frictionless Table Schema](https://specs.frictionlessdata.io/table-schema/) 对结构约束的显式建模、[Great Expectations Checkpoint](https://docs.greatexpectations.io/docs/core/trigger_actions_based_on_results/create_a_checkpoint/) 的固定规则重验模式。实现复用 Desk 既有引擎和收据格式，不新增外部服务、第三方模块或复制上游代码。

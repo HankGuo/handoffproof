@@ -90,7 +90,8 @@ test("Desk: actual browser import, cross-role review, verified exports, persiste
     await operator.locator("#import [name=ledger]").setInputFiles({
       name:"wrong-merchant.csv", mimeType:"text/csv", buffer:Buffer.from(ledgerCsv.replaceAll("12345678","87654321"))
     });
-    await operator.locator("#import [name=statement]").setInputFiles(join(wd,"fixtures/wechat-all.xlsx"));
+    const statementPath = join(wd,"fixtures/wechat-all.xlsx");
+    await operator.locator("#import [name=statement]").setInputFiles(statementPath);
     await operator.getByRole("button",{name:"开始稽核"}).click();
     await operator.locator("#status.error").filter({hasText:"merchant_id does not match"}).waitFor();
     assert.equal((await (await operator.request.get(address+"/api/runs")).json()).total,0);
@@ -118,7 +119,8 @@ test("Desk: actual browser import, cross-role review, verified exports, persiste
     await exportLink.waitFor();
     const identifier=(await exportLink.getAttribute("href")).split("/")[3];
     const [download] = await Promise.all([reviewer.waitForEvent("download"),exportLink.click()]);
-    const evidence = JSON.parse(await readFile(await download.path(),"utf8"));
+    const downloadedReceipt = await download.path();
+    const evidence = JSON.parse(await readFile(downloadedReceipt,"utf8"));
     assert.ok(JSON.stringify(evidence).includes("ORDER-200"));
     assert.equal(evidence.format, "handoffproof-desk/v3");
     assert.equal(evidence.run.seal.status, "sealed");
@@ -127,6 +129,12 @@ test("Desk: actual browser import, cross-role review, verified exports, persiste
     assert.ok(!JSON.stringify(evidence).includes("12345678"));
     assert.equal(evidence.run.summary.merchant_identity,"source_ids_match");
     assert.ok(!JSON.stringify(evidence).includes(creds.reviewer));
+    const {stdout: replay} = await exec(python, [join(wd, "verify_receipt.py"), downloadedReceipt,
+      "--statement", statementPath, "--ledger", ledgerPath,
+      "--expected-sha256", evidence.run.seal.snapshot_sha256]);
+    assert.match(replay, /Replayed Desk close receipt against both original source files/);
+    await assert.rejects(exec(python, [join(wd, "verify_receipt.py"), downloadedReceipt,
+      "--statement", ledgerPath, "--ledger", statementPath]), /WeChat original bytes do not match/);
     await screenshot(reviewer,"02-reviewer-mobile.png");
     await stop(); await start();
     await reviewer.goto(address);

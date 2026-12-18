@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from flask import Flask, Request, Response, g, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
-from engine import InputError, reconcile
+from engine import CLOSE_POLICY, InputError, reconcile
 
 BASE = Path(__file__).resolve().parent
 COOKIE = "handoffproof_session"
@@ -33,7 +33,6 @@ LOGIN_WINDOW_SECONDS, LOGIN_ATTEMPTS = 300, 8
 MAX_EXCEPTIONS = 10_000
 ROLES = ("operator", "reviewer")
 SCHEMA_VERSION = 2
-CLOSE_POLICY = {"id": "exact-cents-v1", "tolerance_cents": 0}
 EXCEPTION_REASONS = ("timing_difference", "documented_adjustment", "other_documented")
 CLOSE_RECEIPTS_DDL = """CREATE TABLE close_receipts(
     run_id TEXT PRIMARY KEY REFERENCES runs(id),
