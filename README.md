@@ -172,3 +172,11 @@ See [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md). MIT licensed.
 [Mobile: 中文验收单](docs/screenshots/mobile-zh.png)
 
 All screenshots were captured from the running app with its fictional fixture.
+
+
+---
+
+## Author & Links
+
+- **HANK**（五花肉 / 算力白肉）· Chengdu AI & FDE practitioner · [aichi.food](https://aichi.food/)
+- **RAYDA-TECH · 睿达技术 · 成都** · [rayda-tech.com](https://rayda-tech.com/)
