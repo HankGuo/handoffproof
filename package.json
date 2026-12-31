@@ -1,18 +1,64 @@
 {
   "name": "handoffproof",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.3.0",
+  "description": "Zero-dependency deterministic acceptance and in-toto receipts for AI-generated and contractor-delivered CSV files.",
+  "license": "MIT",
   "type": "module",
-  "bin": {
-    "handoffproof": "./cli.mjs"
+  "author": "HankGuo",
+  "homepage": "https://github.com/HankGuo/handoffproof#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HankGuo/handoffproof.git"
   },
+  "bugs": {
+    "url": "https://github.com/HankGuo/handoffproof/issues"
+  },
+  "keywords": [
+    "csv",
+    "acceptance",
+    "in-toto",
+    "attestation",
+    "mcp",
+    "bigint",
+    "deterministic",
+    "handoff"
+  ],
+  "bin": {
+    "handoffproof": "./cli.mjs",
+    "handoffproof-mcp": "./mcp.mjs"
+  },
+  "exports": {
+    ".": "./engine.mjs",
+    "./engine": "./engine.mjs",
+    "./cli": "./cli.mjs",
+    "./mcp": "./mcp.mjs",
+    "./contract-yaml": "./contract-yaml.mjs",
+    "./receipt-format": "./receipt-format.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "cli.mjs",
+    "mcp.mjs",
+    "engine.mjs",
+    "contract-yaml.mjs",
+    "receipt-format.mjs",
+    "demo.mjs",
+    "action.yml",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=22"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "serve": "python3 -m http.server 4173 --bind 127.0.0.1",
-    "test": "npm run test:unit && npm run test:integration && npm run test:e2e",
+    "test": "npm run test:unit && npm run test:security && npm run test:integration && npm run test:e2e",
     "test:unit": "node --test tests/unit.test.mjs",
+    "test:security": "node --test tests/security.test.mjs",
     "test:integration": "node --test tests/integration.test.mjs",
     "test:e2e": "node --test tests/browser.test.mjs"
   },

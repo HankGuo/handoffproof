@@ -19,7 +19,11 @@ export function parseCsv(src) {
   if(cell||row.length||state===2)line();
   const headers=rows.shift()?.map(x=>x.trim())??[];
   if(!headers.length||headers.some(x=>!x)||new Set(headers).size!==headers.length)throw Error("CSV needs unique nonempty column names");
-  if(rows.some(r=>r.length!==headers.length))throw Error("CSV row width does not match header");
+  for(const r of rows){
+    if(r.length===headers.length)continue;
+    if(r.length===1&&r[0]==="")throw Error("CSV contains an empty row; remove blank lines");
+    throw Error("CSV row width does not match header");
+  }
   return {headers,rows};
 }
 
@@ -124,18 +128,25 @@ export function contract(spec){
         op=x.op;
       }
       const tolerance=x.tolerance===undefined||x.tolerance===null?"0.00":String(x.tolerance);
-      if(decimal(tolerance)===null||decimal(tolerance)<0n)throw Error("Invalid cross_column tolerance");
+      const parsedTolerance=parseAmount(tolerance);
+      if(!parsedTolerance.ok||parsedTolerance.value<0n)throw Error(parsedTolerance.ok?"Invalid cross_column tolerance":`Invalid cross_column tolerance: ${parsedTolerance.reason}`);
       return {...a,left,op,right,tolerance};
     }
     if(typeof x.column!=="string"||!x.column.trim())throw Error("Provide a column");a.column=x.column;
-    if(x.type==="sum"){const expected=String(x.expected),tolerance=String(x.tolerance);if(decimal(expected)===null||decimal(tolerance)===null||decimal(tolerance)<0n)throw Error("Invalid sum or tolerance");return {...a,expected,tolerance}}
+    if(x.type==="sum"){
+      const expected=String(x.expected),tolerance=String(x.tolerance);
+      const parsedExpected=parseAmount(expected),parsedTolerance=parseAmount(tolerance);
+      if(!parsedExpected.ok)throw Error(`Invalid sum expected amount: ${parsedExpected.reason}`);
+      if(!parsedTolerance.ok||parsedTolerance.value<0n)throw Error(parsedTolerance.ok?"Invalid sum tolerance":`Invalid sum tolerance: ${parsedTolerance.reason}`);
+      return {...a,expected,tolerance};
+    }
     if(x.type==="range"){
       const hasMin=x.min!==undefined&&x.min!==null&&x.min!=="";
       const hasMax=x.max!==undefined&&x.max!==null&&x.max!=="";
       if(!hasMin&&!hasMax)throw Error("Range check requires min and/or max");
       const out={...a};
-      if(hasMin){const min=String(x.min);if(decimal(min)===null)throw Error("Invalid range min");out.min=min}
-      if(hasMax){const max=String(x.max);if(decimal(max)===null)throw Error("Invalid range max");out.max=max}
+      if(hasMin){const min=String(x.min);const parsed=parseAmount(min);if(!parsed.ok)throw Error(`Invalid range min: ${parsed.reason}`);out.min=min}
+      if(hasMax){const max=String(x.max);const parsed=parseAmount(max);if(!parsed.ok)throw Error(`Invalid range max: ${parsed.reason}`);out.max=max}
       if(hasMin&&hasMax&&decimal(out.min)>decimal(out.max))throw Error("Invalid range bounds");
       return out;
     }
@@ -144,10 +155,36 @@ export function contract(spec){
   return {version:1,name:spec.name,checks};
 }
 
-function decimal(x){
-  if(!/^-?\d{1,16}(?:\.\d{1,4})?$/.test(x))return null;
+const AMOUNT_PATTERN=/^-?\d{1,16}(?:\.\d{1,4})?$/;
+const CURRENCY_MARK=/[$€£¥￥₹₩]|^(?:USD|EUR|CNY|RMB|GBP|JPY)\b|\b(?:USD|EUR|CNY|RMB|GBP|JPY)$/i;
+
+export function parseAmount(raw){
+  if(typeof raw!=="string"&&typeof raw!=="number"&&typeof raw!=="bigint"){
+    return {ok:false,value:null,reason:"Amount must be a plain decimal such as 300.00"};
+  }
+  const x=String(raw).trim();
+  if(!x)return {ok:false,value:null,reason:"Amount is empty; use a plain decimal such as 300.00"};
+  if(CURRENCY_MARK.test(x)||/[$€£¥￥₹₩]/.test(x)){
+    return {ok:false,value:null,reason:"Amount must not include a currency symbol or code; use a plain decimal such as 300.00"};
+  }
+  if(x.includes(",")){
+    return {ok:false,value:null,reason:"Amount must not include thousand-separator commas; write 1234.00 instead of 1,234.00"};
+  }
+  if(/[eE]/.test(x)){
+    return {ok:false,value:null,reason:"Amount must not use scientific notation; write 100.00 instead of 1e2"};
+  }
+  if(!AMOUNT_PATTERN.test(x)){
+    return {ok:false,value:null,reason:"Amount must be a plain decimal with an optional minus sign, up to 16 integer digits and 4 fractional digits"};
+  }
+  const negative=x.startsWith("-");
   const [n,f=""]=x.replace(/^-/,"").split(".");
-  return (BigInt(n)*10000n+BigInt(f.padEnd(4,"0")))*(x.startsWith("-")?-1n:1n)
+  const value=(BigInt(n)*10000n+BigInt(f.padEnd(4,"0")))*(negative?-1n:1n);
+  return {ok:true,value,reason:null};
+}
+
+function decimal(x){
+  const parsed=parseAmount(typeof x==="string"?x:String(x));
+  return parsed.ok?parsed.value:null;
 }
 function format(n){const a=n<0n?-n:n;return (n<0n?"-":"")+(a/10000n)+"."+String(a%10000n).padStart(4,"0")}
 const abs=n=>n<0n?-n:n;

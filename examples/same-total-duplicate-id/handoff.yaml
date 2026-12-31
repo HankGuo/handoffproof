@@ -1,0 +1,21 @@
+version: 1
+name: Contractor invoice extract
+checks:
+  - id: Required columns
+    type: columns
+    columns: [invoice_id, amount, memo]
+  - id: Expected rows
+    type: rows
+    min: 3
+    max: 3
+  - id: Unique invoice IDs
+    type: unique
+    column: invoice_id
+  - id: Documented memo
+    type: nonempty
+    column: memo
+  - id: Invoice total
+    type: sum
+    column: amount
+    expected: "450.00"
+    tolerance: "0.00"

@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   parseCsv,
+  parseAmount,
   contract,
+  verify,
   readReceipt,
   sha,
   parseCrossColumnExpr,
@@ -15,7 +17,46 @@ import { renderPrintableHtml } from "../receipt-format.mjs";
 import { spec } from "../demo.mjs";
 
 test("accepts BOM, CRLF, commas, escaped quotes and embedded newlines",()=>assert.deepEqual(parseCsv('\uFEFFa,b\r\nx,"y,""z""\nend"\r\n'),{headers:["a","b"],rows:[["x",'y,"z"\nend']]}));
-test("rejects malformed, duplicate and ragged CSV",()=>{for(const s of ["a,a\n1,2","a,b\nx",'a,b\na,"x','a,b\na,"x"q','a,b\na,x"',"a,b\na,\0"])assert.throws(()=>parseCsv(s))});
+test("accepts LF-only CSV and ignores a trailing newline",()=>assert.deepEqual(parseCsv("a,b\nx,y\n"),{headers:["a","b"],rows:[["x","y"]]}));
+test("rejects malformed, duplicate, ragged and empty-row CSV",()=>{
+  for(const s of ["a,a\n1,2","a,b\nx",'a,b\na,"x','a,b\na,"x"q','a,b\na,x"',"a,b\na,\0"])assert.throws(()=>parseCsv(s));
+  assert.throws(()=>parseCsv("a,b\n1,2\n\n3,4"),/empty row/);
+  assert.throws(()=>parseCsv("a,b\r\n1,2\r\n\r\n3,4"),/empty row/);
+});
+test("parseAmount accepts plain decimals and rejects currency, commas, scientific notation and excess scale",()=>{
+  assert.equal(parseAmount("300.00").ok,true);
+  assert.equal(parseAmount("  -0.1  ").value,-1000n);
+  assert.equal(parseAmount("0.1").value+parseAmount("0.2").value,parseAmount("0.3").value);
+  assert.equal(parseAmount("9007199254740993.1234").ok,true);
+  for(const bad of ["$300.00","€10.00","USD 10.00","10.00 CNY","1,234.00","1e2","1E-2","1.23456","+1.00","", "abc"]){
+    const parsed=parseAmount(bad);
+    assert.equal(parsed.ok,false,`expected rejection for ${JSON.stringify(bad)}`);
+    assert.equal(typeof parsed.reason,"string");
+    assert.ok(parsed.reason.length>10);
+  }
+  assert.match(parseAmount("$300.00").reason,/currency/);
+  assert.match(parseAmount("1,234.00").reason,/thousand-separator/);
+  assert.match(parseAmount("1e2").reason,/scientific notation/);
+});
+test("contract amount fields keep strict decimals and explain rejected money formats",()=>{
+  assert.throws(()=>contract({version:1,name:"m",checks:[{id:"s",type:"sum",column:"v",expected:"$300.00",tolerance:"0.00"}]}),/currency/);
+  assert.throws(()=>contract({version:1,name:"m",checks:[{id:"s",type:"sum",column:"v",expected:"1,234.00",tolerance:"0.00"}]}),/thousand-separator/);
+  assert.throws(()=>contract({version:1,name:"m",checks:[{id:"r",type:"range",column:"v",min:"USD 1.00"}]}),/currency/);
+});
+test("verify treats BOM CSV as the same logical table and counts currency or comma amounts as invalid without leaking values",async()=>{
+  const rules={version:1,name:"money",checks:[{id:"s",type:"sum",column:"v",expected:"0.30",tolerance:"0"}]};
+  const bom=await verify(new TextEncoder().encode("\uFEFFv\r\n0.10\r\n0.20\r\n"),rules);
+  const plain=await verify(new TextEncoder().encode("v\n0.10\n0.20\n"),rules);
+  assert.equal(bom.result,"pass");
+  assert.equal(plain.result,"pass");
+  assert.equal(bom.checks[0].observed.total,plain.checks[0].observed.total);
+  assert.notEqual(bom.fileSha256,plain.fileSha256);
+  const bad=await verify(new TextEncoder().encode("v\n$0.10\n\"1,000.00\"\n0.20\n"),rules);
+  assert.equal(bad.result,"fail");
+  assert.equal(bad.checks[0].observed.invalid,2);
+  assert.ok(!JSON.stringify(bad).includes("$0.10"));
+  assert.ok(!JSON.stringify(bad).includes("1,000.00"));
+});
 test("normalizes specification order and rejects ambiguous rules",()=>{assert.deepEqual(contract(spec),spec);assert.throws(()=>contract({...spec,checks:[...spec.checks,spec.checks[0]]}));assert.throws(()=>contract({...spec,checks:[{type:"sum",id:"bad",column:"a",tolerance:"-0.1",expected:"0"}]}));assert.throws(()=>contract({...spec,checks:[{type:"rows",id:"bad",min:2,max:1}]}))});
 test("rejects malformed receipts",()=>assert.throws(()=>readReceipt('{"version":1,"checks":[]}')));
 test("SHA-256 agrees with a public known-answer vector",async()=>assert.equal(await sha(new TextEncoder().encode("abc")),"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));

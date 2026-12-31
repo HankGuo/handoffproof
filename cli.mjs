@@ -7,7 +7,7 @@ import { verify, contract, sha, LIMIT } from "./engine.mjs";
 import { parseContractText } from "./contract-yaml.mjs";
 import { toInTotoStatement, renderPrintableHtml } from "./receipt-format.mjs";
 
-const VERSION = "0.1.0";
+const VERSION = "0.3.0";
 const VALID_FORMATS = new Set(["receipt", "in-toto", "html"]);
 const VALID_DECISIONS = new Set(["unreviewed", "accepted", "rejected"]);
 
@@ -16,6 +16,7 @@ const HELP_TEXT = `HandoffProof CLI v${VERSION} — Deterministic CSV deliverabl
 Usage:
   handoffproof verify <csvPath> --contract <yamlOrJsonPath> [options]
   handoffproof validate <yamlOrJsonPath>
+  npx handoffproof verify <csvPath> --contract <yamlOrJsonPath>
 
 Options:
   -c, --contract <path>     Path to handoff.yaml or JSON contract (required for verify)

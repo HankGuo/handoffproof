@@ -1,182 +1,164 @@
 # HandoffProof
 
-**Check the file, not the confidence of the AI that made it.**
-先约好怎么验，再收文件；总额对上，也要看看是不是漏了、重了、越界了、行内没平账。
+**Deterministic acceptance and verifiable in-toto receipts for AI-generated and contractor-delivered CSV files.**
 
-![HandoffProof workflow](docs/workflow.svg)
+[中文说明](README.zh-CN.md)
 
-HandoffProof is organized as **two cleanly decoupled layers** in one repository:
+AI agents and contractors often deliver a CSV whose grand total looks right. Individual rows can still be missing, duplicated, or silently mis-summed. HandoffProof checks the delivered bytes against a contract you agreed on first, then emits a receipt anyone with the same file can replay.
 
-1. **Universal Zero-Dependency Verifier (root — Browser · CLI · MCP)**: A dependency-free JavaScript (`BigInt` fixed-point) verifier for any CSV deliverable against a declarative `handoff.yaml` or JSON contract, emitting v1 JSON receipts, standard `in-toto Statement v1` attestations, and printable offline HTML/PDF reports.
-2. **[HandoffProof Desk (`desk/`) · 微信支付交易稽核台](desk/README.md)**: A separate self-hosted Python/Flask/SQLite reconciliation workbench for matching merchant ERP order/refund ledgers against official WeChat Pay ALL transaction bills, with a durable exception queue, exact-cent close policy, revision-bound reviewer approval, and offline verification and source-file replay of sealed receipts.
+- **Zero runtime dependencies.** Browser, CLI (`npx`), MCP, and GitHub Action. No upload, account, or model call.
+- **Exact money math.** Native `BigInt` fixed-point arithmetic to 4 decimal places. `0.1 + 0.2 == 0.3` holds; IEEE-754 drift does not.
+- **Standard evidence.** v1 JSON receipt plus [`in-toto Statement v1`](https://in-toto.io/Statement/v1) (`predicateType: https://handoffproof.dev/attestation/v1`). Raw CSV rows stay out of the receipt.
 
----
+```sh
+npx handoffproof verify deliverable.csv --contract handoff.yaml
+```
 
-## Layer 1 · Universal Zero-Dependency Verifier (Browser · CLI · MCP)
+## Why totals are not enough
 
-Designed for operations teams, data handoffs, and agent workflows delivering reconciliation extracts, batch reports, and recurring CSV exports. The recipient runs the exact same deterministic rules on the delivered CSV without the model, spreadsheet add-in, database, or original vendor.
+A recipient who only checks `SUM(amount)` will accept files that fail a real handoff:
 
-- **Zero runtime npm dependencies** — native ES modules using exact `BigInt` 4-decimal fixed-point arithmetic (no IEEE-754 float drift on `0.1 + 0.2 == 0.3` or 16-digit totals).
-- **Declarative `handoff.yaml` & JSON contracts** — supports `columns`, `rows`, `unique`, `nonempty`, `sum`, `range`, and row-level `cross_column` reconciliation (`gross - fee == net`).
-- **Portable evidence** — backward-compatible v1 JSON receipts, standard [`in-toto Statement v1`](https://in-toto.io/Statement/v1) JSON (`predicateType: "https://handoffproof.dev/attestation/v1"`), and offline printable HTML acceptance sheets. Raw CSV rows are never embedded in receipts.
+1. A contractor invoice extract totals **450.00**, but `INV-1042` is duplicated and `INV-1043` is missing.
+2. A marketplace payout file totals **800.00** after one seller row was dropped and another amount was inflated.
+3. A processor settlement totals **300.00**, but one row has `gross - fee != net`.
 
-### Example `handoff.yaml` contract
+Runnable copies live in [`examples/`](examples/). Each flawed file exits `2`; each corrected file exits `0`.
+
+```sh
+node cli.mjs verify examples/same-total-duplicate-id/deliverable.csv \
+  --contract examples/same-total-duplicate-id/handoff.yaml
+```
+
+## How HandoffProof differs
+
+| | HandoffProof | Frictionless | Great Expectations |
+| --- | --- | --- | --- |
+| Job | Accept or reject one CSV deliverable against a pre-agreed contract, then emit a replayable receipt | Describe, extract, validate, and transform tabular data with Frictionless Standards | Define and run Expectations over batches in a Python data-quality workflow |
+| Runtime | Node.js 22+ or a browser; **zero runtime npm dependencies** | Python package [`frictionless`](https://framework.frictionlessdata.io/) (`pip install frictionless`) | Python library [GX Core](https://docs.greatexpectations.io/docs/core/introduction/) (`pip install great_expectations`) |
+| Money math | Exact `BigInt` fixed-point, 4 decimal places, no currency symbols or thousand separators | Table Schema types and constraints; numeric fields follow the schema type system | Column Expectations such as `ExpectColumnValuesToBeBetween`; typical CSV workflows load through pandas |
+| Evidence | v1 JSON receipt and in-toto Statement v1 bound to SHA-256 of the CSV bytes and canonical contract | Validation Report | Validation Result, Checkpoints, Data Docs |
+| Agent / CI surfaces | Browser UI, `npx` CLI, native MCP stdio server, composite GitHub Action | CLI and Python API | Python API; production runs usually go through Checkpoints |
+
+Frictionless and Great Expectations are general tabular / pipeline validators. HandoffProof is the narrower handoff tool: same rules, same bytes, same receipt, locally.
+
+## Contract
+
+Write `handoff.yaml` or JSON before the file arrives.
 
 ```yaml
 version: 1
-name: "Settlement batch / 结算批次"
+name: Processor settlement batch
 checks:
   - id: Required columns
     type: columns
-    columns: [order_id, gross, fee, net, reason]
-  - id: Expected batch size
+    columns: [txn_id, gross, fee, net]
+  - id: Expected rows
     type: rows
-    min: 1
-    max: 5000
-  - id: Unique order IDs
+    min: 3
+    max: 3
+  - id: Unique transaction IDs
     type: unique
-    column: order_id
-  - id: Documented reason
-    type: nonempty
-    column: reason
+    column: txn_id
   - id: Net total
     type: sum
     column: net
     expected: "300.00"
     tolerance: "0.00"
-  - id: Net within bounds
-    type: range
-    column: net
-    min: "0.01"
-    max: "10000.00"
   - id: Gross minus fee equals net
     type: cross_column
     expr: "gross - fee == net"
     tolerance: "0.00"
 ```
 
-`cross_column` also accepts explicit structured terms (`left: [gross, "-fee"]`, `right: [net]`, `op: "==" | "<=" | ">="`, `tolerance: "0.00"`). Both forms normalize to the exact same canonical representation and `specSha256`.
+Supported checks: `columns`, `rows`, `unique`, `nonempty`, `sum`, `range`, `cross_column`. Amounts must be plain decimals such as `300.00`. Currency symbols, thousand-separator commas, and scientific notation are rejected.
 
-### 1. Browser UI (on-device, no upload)
+## Use it
+
+### CLI
+
+```sh
+npx handoffproof verify deliverable.csv --contract handoff.yaml
+npx handoffproof verify deliverable.csv --contract handoff.yaml --format in-toto --out attestation.json
+npx handoffproof validate handoff.yaml
+```
+
+From a clone, `node cli.mjs` is equivalent. Exit codes: `0` pass, `2` check failure (receipt still written), `1` usage or parse error.
+
+### Browser
 
 ```sh
 npm run serve
 ```
 
-Open the local URL printed by the server:
-1. Load the **synthetic reconciliation demo** (`Load flawed demo` — matches the $300 total while duplicating an ID and leaving a reason blank), or load your own `handoff.yaml` / `.json` contract and toggle between JSON and YAML.
-2. Run **Verify delivery**, inspect failing rules, then load the corrected CSV and compare against the prior baseline.
-3. Export a **v1 JSON receipt**, a standard **`in-toto v1` attestation**, or a **printable HTML report** (or print directly with browser Print).
+Open the printed local URL. Load a contract and CSV, verify on-device, then export a JSON receipt, in-toto attestation, or printable HTML report. The flawed demo totals $300 and still fails uniqueness and nonempty checks.
 
-For static hosting (`dist/`):
-
-```sh
-sh scripts/build-static.sh
-```
-
-Serve `dist/` via HTTPS or localhost. No build-time secrets, accounts, or cloud storage are required. For GitHub Pages, set the source to GitHub Actions and run **Publish demo** on `main`. Never deploy input data or receipts.
-
-### 2. Node CLI (`cli.mjs`)
-
-Requires Node.js 22+ with zero runtime installation:
-
-```sh
-# Verify CSV against handoff.yaml and print v1 JSON receipt
-node cli.mjs verify settlement.csv --contract handoff.yaml
-
-# Emit a standard in-toto Statement v1 JSON file
-node cli.mjs verify settlement.csv --contract handoff.yaml --format in-toto --out attestation.json
-
-# Emit an offline printable HTML acceptance report (EN or ZH)
-node cli.mjs verify settlement.csv --contract handoff.yaml --format html --lang zh --out report.html
-
-# Validate a YAML or JSON contract and print its canonical specSha256
-node cli.mjs validate handoff.yaml
-```
-
-CLI exit codes:
-- `0` — all checks passed (or `validate` succeeded)
-- `2` — one or more contract checks failed (receipt/attestation is still emitted)
-- `1` — usage, I/O, CSV parse, or contract validation error
-
-When installed or linked as a package bin, `handoffproof` invokes `./cli.mjs`.
-
-### 3. MCP Stdio Server (`mcp.mjs`)
-
-Zero-dependency JSON-RPC 2.0 MCP server over stdio (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`):
-
-- **`verify_csv`**: accepts inline `csv` text or `csvPath`, plus inline YAML/JSON `contract` or `contractPath`; returns pass/fail summary, v1 receipt, and `in-toto Statement v1` JSON.
-- **`validate_contract`**: parses and normalizes a YAML/JSON contract and returns its canonical `specSha256` and YAML serialization.
-
-Example MCP client configuration:
+### MCP
 
 ```json
 {
   "mcpServers": {
     "handoffproof": {
-      "command": "node",
-      "args": ["/path/to/handoffproof/mcp.mjs"]
+      "command": "npx",
+      "args": ["-y", "handoffproof-mcp", "--root", "/absolute/path/to/workspace"]
     }
   }
 }
 ```
 
----
+`verify_csv` and `validate_contract` accept inline text or file paths. File paths may only resolve inside the allowed root after symlink checks. Configure the root with `--root` or `HANDOFFPROOF_ROOT`; the default is the process working directory. `../` traversal, absolute paths outside the root, and symlink escapes return a clear error.
 
-## Layer 2 · HandoffProof Desk (`desk/`) — Self-Hosted WeChat Pay Reconciliation Desk
+Until the package is published, run `node /path/to/handoffproof/mcp.mjs --root /absolute/path/to/workspace`.
 
-**[`desk/`](desk/README.md) is an independent self-hosted server product** (Python / Flask / SQLite / Docker Compose) designed for finance teams reconciling merchant ERP order/refund exports against official WeChat Pay ALL transaction bills (CSV or single-sheet XLSX).
+### GitHub Action
 
-- Verifies source `merchant_id` consistency before creating a batch.
-- Tracks single-sided missing records, duplicate keys, and exact nominal amount differences per row.
-- Separates **operator** triage (annotated exceptions) from **reviewer** sign-off, with immutable approved audit history and JSON/CSV evidence exports.
-- Zero external models, zero WeChat Pay API secrets, raw bills are never persisted in SQLite.
-
-See [`desk/README.md`](desk/README.md) for Docker Compose setup, [`desk/ARCHITECTURE.md`](desk/ARCHITECTURE.md), [`desk/OPERATIONS.md`](desk/OPERATIONS.md), and [`desk/VERIFICATION.md`](desk/VERIFICATION.md).
-
----
-
-## Development and checks
-
-```sh
-# Layer 1 — zero runtime dependencies (Node >= 22)
-npm run test:unit
-npm run test:integration
-
-# Layer 1 — browser E2E (devDependency: playwright)
-npm ci
-npx playwright install chromium
-npm run test:e2e
-
-# Layer 2 — Desk Python engine & backend tests
-python3 -m unittest discover -s desk -p 'test_*.py'
+```yaml
+- uses: HankGuo/handoffproof@v0.3.0
+  with:
+    csv: deliverable.csv
+    contract: handoff.yaml
 ```
 
-The repository uses only synthetic fixture data.
+The Action writes `handoffproof-attestation.json` by default and fails the job when any check fails. Optional inputs: `format` (`receipt`, `in-toto`, `html`) and `out`.
 
-## Intended boundaries
+## Amount and CSV rules
 
-- Layer 1 is a deterministic CSV contract verifier, not an XLSX formula engine, accounting ledger, model leaderboard, or statutory audit.
-- Explicit rules are only as good as the acceptance criteria. A pass means *these rules passed on these exact bytes*, not that upstream business truth was independently audited.
-- A review annotation records a local statement; it is **not** a cryptographic digital signature or authenticated approval. A SHA-256 digest verifies byte identity and replay reproducibility, not data origin or signer authority.
-- Runtime inputs stay local (browser, local CLI, or local MCP process). Inspect exported receipts before sharing.
+- UTF-8 CSV, comma-delimited, unique nonempty headers.
+- LF or CRLF. A leading BOM is accepted for parsing; the file digest still covers the original bytes.
+- Empty rows are rejected with an explicit error.
+- Amounts: optional leading minus, up to 16 integer digits and 4 fractional digits. Cells are trimmed. Invalid amounts fail the numeric check; receipts do not echo the raw cell.
 
-See the [rule & receipt reference](docs/receipt-contract.md), [handoff runbook](docs/handoff-runbook.md), [architecture](docs/architecture.md), [market evidence](docs/market-validation.md), and [launch kit](docs/launch.md).
+## Boundaries
 
-See [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md). MIT licensed.
+A pass means these rules passed on these exact bytes. It is not a statutory audit, source-of-truth reconciliation, or digital signature. A reviewer label is a local statement. Keep live CSVs and receipts off public issues.
+
+The WeChat Pay reconciliation desk is an optional example under [`examples/desk/`](examples/desk/). It is a separate Python service and is not required for CSV acceptance.
+
+## Development
+
+```sh
+npm ci
+npm run test:unit
+npm run test:security
+npm run test:integration
+npx playwright install chromium
+npm run test:e2e
+```
+
+Optional desk tests:
+
+```sh
+python3 -m unittest discover -s examples/desk -p 'test_*.py'
+```
+
+See [receipt contract](docs/receipt-contract.md), [architecture](docs/architecture.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md). MIT licensed.
 
 ## Interface
 
-[Desktop: why an equal-total settlement was rejected](docs/screenshots/desktop-review.png) ·
-[Desktop: corrected delivery and resolved checks](docs/screenshots/desktop-resolved.png) ·
+[Desktop: equal-total settlement rejected](docs/screenshots/desktop-review.png) ·
+[Desktop: corrected delivery](docs/screenshots/desktop-resolved.png) ·
 [Mobile: 中文验收单](docs/screenshots/mobile-zh.png)
 
-All screenshots were captured from the running app with its fictional fixture.
+## Author
 
-
----
-
-## Author & Links
-
-- **HANK**（五花肉 / 算力白肉）· Chengdu AI & FDE practitioner · [aichi.food](https://aichi.food/)
+- **HANK**（五花肉 / 算力白肉）· [aichi.food](https://aichi.food/)
 - **RAYDA-TECH · 睿达技术 · 成都** · [rayda-tech.com](https://rayda-tech.com/)

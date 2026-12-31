@@ -69,10 +69,13 @@ checks:
 | `range` | All values parse as fixed-point decimals and fall within `[min, max]` inclusive (`min` and/or `max` may be specified). |
 | `cross_column` | For every row, all referenced columns parse and the linear combination satisfies `left == right`, `left <= right`, or `left >= right` within `tolerance` (default `"0.00"`). Accepts either structured `{ left, op, right }` or shorthand `expr` (e.g. `"gross - fee == net"`), parsed deterministically without `eval`. |
 
-Use UTF-8, comma-delimited CSV with a header. Pass decimal amounts as strings.
+Use UTF-8, comma-delimited CSV with a header. LF and CRLF are accepted. A leading
+BOM is ignored for parsing; the file digest still covers the original bytes.
+Empty rows are rejected. Pass decimal amounts as strings.
 Amounts are computed exactly using native `BigInt` to four decimal places (up to 16 integer digits and 4 fractional digits); no thousands separators,
-currency symbols, decimal commas, or scientific notation. A malformed file
-is not an acceptance.
+currency symbols, decimal commas, or scientific notation. Contract fields that
+use those formats fail with an explicit error. CSV cells that use them count as
+invalid amounts. A malformed file is not an acceptance.
 
 ## Receipts and `in-toto Statement v1`
 

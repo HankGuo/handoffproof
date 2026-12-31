@@ -11,6 +11,6 @@ __pycache__/
 *.py[cod]
 .venv/
 *.sqlite*
-desk/data/
+examples/desk/data/
 
-desk/.venv/
+examples/desk/.venv/
