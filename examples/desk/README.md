@@ -1,4 +1,6 @@
-# HandoffProof Desk · 微信支付交易稽核台
+# Optional example: HandoffProof Desk · 微信支付交易稽核台
+
+This directory is an optional, separately scoped example. The main HandoffProof product is the zero-dependency CSV acceptance verifier at the repository root. Desk is a self-hosted WeChat Pay reconciliation workbench and is not required to use the browser, CLI, MCP, or GitHub Action interfaces.
 
 **把商户订单流水与微信支付交易账单核到每一笔，并让经办、复核和导出各有记录。**
 自部署、单组织版。无模型、无第三方网络调用、不需要微信支付密钥；原始账单不保存在数据库里。
@@ -37,15 +39,15 @@ event_date,kind,order_id,refund_id,amount,currency,merchant_id
 
 **从旧版本升级。** 升级前做离线备份；SQLite 启动时事务迁移（降级须从兼容备份恢复）。旧记录仍可查看和导出，已批准标记「历史未绑定」，不可视为 v3 封存；旧待处理批次须重新导入原始双源文件。六列表头要从 ERP 原系统重新导出七列。只读导出的新 JSON 容器为 handoffproof-desk/v3；CSV 保留原栏并增加处置类别、封存状态、复核修订与快照摘要。旧导出文件不改写。
 
-**离线复核凭证。** 以标准 Python 运行 `python3 desk/verify_receipt.py <下载的JSON>`；也可加 `--expected-sha256 <通过可信渠道另外取得的快照摘要>`。校验通过说明文件自洽、含绑定的审批事件；不能证明文件来源、审批人实名或商业流水真实。资料要由有权限的人另外保管。
+**离线复核凭证。** 以标准 Python 运行 `python3 examples/desk/verify_receipt.py <下载的JSON>`；也可加 `--expected-sha256 <通过可信渠道另外取得的快照摘要>`。校验通过说明文件自洽、含绑定的审批事件；不能证明文件来源、审批人实名或商业流水真实。资料要由有权限的人另外保管。
 
 **离线重跑两份原件。** 在授权核查设备运行：
 
 ```bash
-python3 desk/verify_receipt.py <下载的JSON> --statement <微信ALL原件> --ledger <ERP原件>
+python3 examples/desk/verify_receipt.py <下载的JSON> --statement <微信ALL原件> --ledger <ERP原件>
 ```
 
-两份原件一起提供；如另有可信摘要，可同时传 `--expected-sha256`。先比较原始文件字节摘要，再按封存账期和整数分零容差规则重跑，核对输入行数、汇总、每笔差异、金额与来源行号。文件对调、原始字节变化、规则不支持或计算结果不一致均退出失败。CSV 重跑不需要 Flask、数据库或外部服务；XLSX 原件需要已核验的 `desk/requirements.txt` 依赖环境。离线重跑只验证计算结论，不判断例外处置理由，不证明原始账单真伪、经办身份或实际到账。旧凭证 JSON 格式、审批和 ID 保持不变。
+两份原件一起提供；如另有可信摘要，可同时传 `--expected-sha256`。先比较原始文件字节摘要，再按封存账期和整数分零容差规则重跑，核对输入行数、汇总、每笔差异、金额与来源行号。文件对调、原始字节变化、规则不支持或计算结果不一致均退出失败。CSV 重跑不需要 Flask、数据库或外部服务；XLSX 原件需要已核验的 `examples/desk/requirements.txt` 依赖环境。离线重跑只验证计算结论，不判断例外处置理由，不证明原始账单真伪、经办身份或实际到账。旧凭证 JSON 格式、审批和 ID 保持不变。
 
 按**名义金额**核对：成功支付对应微信交易账单的「订单金额」；退款对应「申请退款金额」，不拿手续费、实际现金到账或应结金额混比。多次部分退款独立匹配。取不到期望的字段、金额异常或业务状态不受支持，应该停止导入，而不是黑箱抹平。
 

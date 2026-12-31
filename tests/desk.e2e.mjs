@@ -14,7 +14,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const dockerImage = process.env.DESK_DOCKER_IMAGE;
 const exec = promisify(execFile);
 const python = process.env.PYTHON_BIN || "python3";
-const wd = resolve("desk");
+const wd = resolve("examples/desk");
 const creds = {operator: "Operator-e2e-key-234!", reviewer: "Reviewer-e2e-key-345!"};
 
 async function port() {
@@ -68,7 +68,7 @@ test("Desk: actual browser import, cross-role review, verified exports, persiste
   }
   async function screenshot(p,filename){
     if(!process.env.DESK_SCREENSHOTS) return;
-    const path=resolve("desk/screenshots"); await mkdir(path,{recursive:true});
+    const path=resolve("examples/desk/screenshots"); await mkdir(path,{recursive:true});
     await p.screenshot({path:join(path,filename),fullPage:true});
   }
   try {

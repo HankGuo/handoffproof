@@ -1,16 +1,99 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { basename, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verify, contract, sha, LIMIT } from "./engine.mjs";
 import { parseContractText, formatYaml } from "./contract-yaml.mjs";
 import { toInTotoStatement } from "./receipt-format.mjs";
 
 const SERVER_NAME = "handoffproof";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.3.0";
 const DEFAULT_PROTOCOL_VERSION = "2024-11-05";
 const VALID_DECISIONS = new Set(["unreviewed", "accepted", "rejected"]);
+
+let configuredRoot = null;
+
+export function parseMcpArgs(argv = []) {
+  let root = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--root") {
+      if (i + 1 >= argv.length) throw Error("Missing value for --root");
+      root = argv[++i];
+      continue;
+    }
+    if (arg.startsWith("--root=")) {
+      root = arg.slice("--root=".length);
+      continue;
+    }
+    if (arg === "-h" || arg === "--help") {
+      return { help: true, root };
+    }
+    throw Error(`Unknown MCP option: ${arg}`);
+  }
+  if (root !== null && !String(root).trim()) throw Error("--root must be a nonempty directory path");
+  return { help: false, root };
+}
+
+export function configureAllowedRoot(root) {
+  configuredRoot = root;
+}
+
+export async function resolveAllowedRoot(explicitRoot = configuredRoot) {
+  const raw = (typeof explicitRoot === "string" && explicitRoot.trim())
+    ? explicitRoot.trim()
+    : (typeof process.env.HANDOFFPROOF_ROOT === "string" && process.env.HANDOFFPROOF_ROOT.trim()
+      ? process.env.HANDOFFPROOF_ROOT.trim()
+      : process.cwd());
+  if (raw.includes("\0")) throw Error("Allowed root path contains a NUL character");
+  let rootReal;
+  try {
+    rootReal = await realpath(resolve(raw));
+  } catch {
+    throw Error(`Allowed root directory does not exist: ${raw}`);
+  }
+  const info = await stat(rootReal);
+  if (!info.isDirectory()) throw Error(`Allowed root is not a directory: ${raw}`);
+  return rootReal;
+}
+
+function isInsideRoot(realPath, rootReal) {
+  if (realPath === rootReal) return true;
+  const prefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep;
+  return realPath.startsWith(prefix);
+}
+
+export async function resolveSandboxedPath(requestedPath, rootReal) {
+  if (typeof requestedPath !== "string" || !requestedPath.trim()) {
+    throw Error("Path is empty");
+  }
+  if (requestedPath.includes("\0")) throw Error("Path contains a NUL character");
+  const candidate = isAbsolute(requestedPath)
+    ? requestedPath
+    : resolve(rootReal, requestedPath);
+  let real;
+  try {
+    real = await realpath(candidate);
+  } catch (err) {
+    if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
+      throw Error(`Path not found inside the allowed root: ${requestedPath}`);
+    }
+    throw Error(`Unable to resolve path inside the allowed root: ${requestedPath}`);
+  }
+  if (!isInsideRoot(real, rootReal)) {
+    throw Error(`Path is outside the allowed root directory: ${requestedPath}`);
+  }
+  return real;
+}
+
+async function readSandboxedFile(requestedPath, encoding) {
+  const rootReal = await resolveAllowedRoot();
+  const real = await resolveSandboxedPath(requestedPath, rootReal);
+  const info = await stat(real);
+  if (!info.isFile()) throw Error(`Path is not a regular file: ${requestedPath}`);
+  return encoding ? readFile(real, encoding) : { real, info, bytes: await readFile(real) };
+}
 
 export const TOOLS = [
   {
@@ -27,7 +110,7 @@ export const TOOLS = [
         },
         csvPath: {
           type: "string",
-          description: "Path to a local UTF-8 CSV file up to 5 MiB (provide either csv or csvPath)."
+          description: "Path to a local UTF-8 CSV file up to 5 MiB inside the allowed root directory (provide either csv or csvPath). Relative paths resolve against that root."
         },
         contract: {
           description: "Acceptance contract as YAML/JSON text or a v1 specification object (provide either contract or contractPath).",
@@ -35,7 +118,7 @@ export const TOOLS = [
         },
         contractPath: {
           type: "string",
-          description: "Path to a local handoff.yaml or JSON contract file (provide either contract or contractPath)."
+          description: "Path to a local handoff.yaml or JSON contract file inside the allowed root directory (provide either contract or contractPath). Relative paths resolve against that root."
         },
         subjectName: {
           type: "string",
@@ -71,7 +154,7 @@ export const TOOLS = [
         },
         contractPath: {
           type: "string",
-          description: "Path to a local handoff.yaml or JSON contract file."
+          description: "Path to a local handoff.yaml or JSON contract file inside the allowed root directory."
         }
       }
     }
@@ -86,7 +169,7 @@ async function loadContractSpec(args) {
 
   let rawSpec;
   if (hasPath) {
-    const raw = await readFile(args.contractPath, "utf8");
+    const raw = await readSandboxedFile(args.contractPath, "utf8");
     rawSpec = parseContractText(raw);
   } else if (typeof args.contract === "string") {
     rawSpec = parseContractText(args.contract);
@@ -105,9 +188,8 @@ async function loadCsvBytes(args) {
   if (hasInline && hasPath) throw Error("Provide only one of csv or csvPath");
 
   if (hasPath) {
-    const info = await stat(args.csvPath);
+    const { bytes: buf, info } = await readSandboxedFile(args.csvPath);
     if (info.size > LIMIT) throw Error("CSV exceeds 5 MiB");
-    const buf = await readFile(args.csvPath);
     return {
       bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
       defaultName: basename(args.csvPath)
@@ -307,5 +389,29 @@ function isMainModule() {
 }
 
 if (isMainModule()) {
-  startStdioServer();
+  try {
+    const opts = parseMcpArgs(process.argv.slice(2));
+    if (opts.help) {
+      process.stdout.write(`HandoffProof MCP server v${SERVER_VERSION}
+
+Usage:
+  handoffproof-mcp [--root <directory>]
+
+Reads JSON-RPC 2.0 MCP messages from stdin. File-path tools may only read
+csvPath and contractPath values that resolve inside the allowed root
+directory after symlink resolution.
+
+Root directory:
+  --root <directory>         Allowed filesystem root (default: cwd)
+  HANDOFFPROOF_ROOT          Same setting when --root is omitted
+`);
+      process.exit(0);
+    }
+    if (opts.root) configureAllowedRoot(opts.root);
+    await resolveAllowedRoot();
+    startStdioServer();
+  } catch (err) {
+    process.stderr.write(`Error: ${err.message}\n`);
+    process.exit(1);
+  }
 }

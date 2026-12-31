@@ -1,0 +1,18 @@
+version: 1
+name: Marketplace seller payout
+checks:
+  - id: Required columns
+    type: columns
+    columns: [payout_id, seller_id, amount]
+  - id: Expected rows
+    type: rows
+    min: 4
+    max: 4
+  - id: Unique payout IDs
+    type: unique
+    column: payout_id
+  - id: Payout total
+    type: sum
+    column: amount
+    expected: "800.00"
+    tolerance: "0.00"

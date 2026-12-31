@@ -7,14 +7,14 @@
 - **Synthetic volume:** 30,000 records per side, 6,060,583 and 1,290,052 bytes, 30,000 matched. One cloud engine run took 0.69 seconds; excludes HTTP, database, review, and competing production load. This is not a throughput or SLO promise.
 
 ```bash
-cd desk
+cd examples/desk
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -W error::ResourceWarning -m unittest -v test_engine test_backend
-cd ..
+cd ../..
 npm ci
 npx playwright install chromium
-PYTHON_BIN="$PWD/desk/.venv/bin/python" node --test tests/desk.e2e.mjs
+PYTHON_BIN="$PWD/examples/desk/.venv/bin/python" node --test tests/desk.e2e.mjs
 ```
 
 No live merchant production process, bank reconciliation, external penetration test, or third-party financial audit was performed.

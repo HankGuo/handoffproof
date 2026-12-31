@@ -1,0 +1,40 @@
+name: HandoffProof
+description: Deterministically verify a CSV deliverable against a handoff contract and write a receipt.
+author: HankGuo
+branding:
+  icon: check-circle
+  color: blue
+inputs:
+  csv:
+    description: Path to the CSV deliverable
+    required: true
+  contract:
+    description: Path to handoff.yaml or a JSON contract
+    required: true
+  format:
+    description: receipt, in-toto, or html
+    required: false
+    default: in-toto
+  out:
+    description: Output path for the receipt or attestation
+    required: false
+    default: handoffproof-attestation.json
+  node-version:
+    description: Node.js version used to run the zero-dependency CLI
+    required: false
+    default: "22"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: Verify CSV deliverable
+      shell: bash
+      env:
+        HP_CSV: ${{ inputs.csv }}
+        HP_CONTRACT: ${{ inputs.contract }}
+        HP_FORMAT: ${{ inputs.format }}
+        HP_OUT: ${{ inputs.out }}
+        HP_ACTION_PATH: ${{ github.action_path }}
+      run: node "$HP_ACTION_PATH/cli.mjs" verify "$HP_CSV" --contract "$HP_CONTRACT" --format "$HP_FORMAT" --out "$HP_OUT"

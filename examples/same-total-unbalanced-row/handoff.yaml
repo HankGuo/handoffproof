@@ -1,0 +1,22 @@
+version: 1
+name: Processor settlement batch
+checks:
+  - id: Required columns
+    type: columns
+    columns: [txn_id, gross, fee, net]
+  - id: Expected rows
+    type: rows
+    min: 3
+    max: 3
+  - id: Unique transaction IDs
+    type: unique
+    column: txn_id
+  - id: Net total
+    type: sum
+    column: net
+    expected: "300.00"
+    tolerance: "0.00"
+  - id: Gross minus fee equals net
+    type: cross_column
+    expr: "gross - fee == net"
+    tolerance: "0.00"

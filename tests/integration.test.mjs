@@ -22,10 +22,11 @@ import { spec, flawed, corrected } from "../demo.mjs";
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const b = x => new TextEncoder().encode(x);
 
-function runNode(scriptPath, args, stdinText = null) {
+function runNode(scriptPath, args, stdinText = null, options = {}) {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [scriptPath, ...args], {
-      cwd: REPO_ROOT,
+      cwd: options.cwd ?? REPO_ROOT,
+      env: options.env ?? process.env,
       stdio: ["pipe", "pipe", "pipe"]
     });
     let stdout = "";
@@ -327,7 +328,10 @@ checks:
     ];
 
     const stdinPayload = requests.map(r => JSON.stringify(r)).join("\n") + "\n";
-    const { code, stdout, stderr } = await runNode(mcpPath, [], stdinPayload);
+    const { code, stdout, stderr } = await runNode(mcpPath, [], stdinPayload, {
+      cwd: dir,
+      env: { ...process.env, HANDOFFPROOF_ROOT: dir }
+    });
     assert.equal(code, 0, stderr);
     assert.equal(stderr, "");
 
@@ -386,5 +390,47 @@ checks:
     assert.equal(responses[6].error.code, -32601);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("README same-total examples fail on row defects while the sum check still matches", async () => {
+  const cliPath = join(REPO_ROOT, "cli.mjs");
+  const cases = [
+    {
+      dir: "same-total-duplicate-id",
+      failId: "Unique invoice IDs",
+      sumId: "Invoice total",
+      total: "450.0000"
+    },
+    {
+      dir: "same-total-missing-row",
+      failId: "Expected rows",
+      sumId: "Payout total",
+      total: "800.0000"
+    },
+    {
+      dir: "same-total-unbalanced-row",
+      failId: "Gross minus fee equals net",
+      sumId: "Net total",
+      total: "300.0000"
+    }
+  ];
+
+  for (const c of cases) {
+    const csvPath = join(REPO_ROOT, "examples", c.dir, "deliverable.csv");
+    const goodPath = join(REPO_ROOT, "examples", c.dir, "corrected.csv");
+    const contractPath = join(REPO_ROOT, "examples", c.dir, "handoff.yaml");
+    const failRes = await runNode(cliPath, ["verify", csvPath, "--contract", contractPath]);
+    assert.equal(failRes.code, 2, failRes.stderr);
+    const failReceipt = JSON.parse(failRes.stdout);
+    const sumCheck = failReceipt.checks.find(x => x.id === c.sumId);
+    const defect = failReceipt.checks.find(x => x.id === c.failId);
+    assert.equal(sumCheck.pass, true);
+    assert.equal(sumCheck.observed.total, c.total);
+    assert.equal(defect.pass, false);
+
+    const passRes = await runNode(cliPath, ["verify", goodPath, "--contract", contractPath]);
+    assert.equal(passRes.code, 0, passRes.stderr);
+    assert.equal(JSON.parse(passRes.stdout).result, "pass");
   }
 });

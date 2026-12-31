@@ -2,8 +2,9 @@
 
 1. Use synthetic or properly licensed inputs. Keep networking and telemetry out
    of the runtime and keep the UI available in English and Simplified Chinese.
-2. Run `npm ci`, `npx playwright install chromium`, and all three test layers
-   listed in the README. Add a regression test for every change to evaluation.
+2. Run `npm ci`, `npx playwright install chromium`, and the unit, security,
+   integration, and browser layers listed in the README. Add a regression test
+   for every change to evaluation.
 3. Include a failing example, the intended result, and any receipt-format
    compatibility implications in pull requests. Do not silently change the
    interpretation of checks on an existing receipt version.

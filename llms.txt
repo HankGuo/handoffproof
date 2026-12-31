@@ -1,11 +1,12 @@
 # HandoffProof
 
-> HandoffProof Desk is a self-hosted, single-organization workbench for reviewing a merchant's ERP events against WeChat Pay ALL transaction bills. The separate static demo is not the server product.
+> Zero-dependency deterministic acceptance and in-toto receipts for AI-generated and contractor-delivered CSV files. Browser, CLI, MCP, and GitHub Action. Local only.
 
-- [Desk setup, file format and limitations](desk/README.md): single merchant, CNY and one UTC+8 day; checks source merchant IDs before reconciliation.
-- [Operations](desk/OPERATIONS.md): deployment and backup guidance.
-- [Verification](desk/VERIFICATION.md): synthetic and format-compatibility evidence and limits.
-- [Security policy](SECURITY.md): reporting and data handling.
+- [README](README.md): problem, contract, CLI / browser / MCP / Action usage.
+- [中文说明](README.zh-CN.md)
+- [Receipt and rule contract](docs/receipt-contract.md)
+- [Same-total examples](examples/README.md)
+- [Optional WeChat Pay desk example](examples/desk/README.md)
+- [Security policy](SECURITY.md)
 
-The Desk does not move funds, check bank settlement, attest source ownership,
-authenticate signers or provide a statutory audit.
+A pass means the agreed rules passed on the exact CSV bytes. It does not prove source ownership, signer identity, or a statutory audit.
